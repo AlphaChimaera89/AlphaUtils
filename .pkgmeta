@@ -1,4 +1,3 @@
-package-as: AlphaUtils
 ignore:
   - .github
   - .pkgmeta

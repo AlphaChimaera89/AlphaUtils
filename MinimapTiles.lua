@@ -1,4 +1,4 @@
--- AlphaUtils: MinimapTiles.lua
+-- AlphaUtils V2: MinimapTiles.lua
 -- Which of the game's own minimap pictures covers which piece of ground.
 --
 --   ns.MinimapTiles[game map][column * 64 + row] = file ID

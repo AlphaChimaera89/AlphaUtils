@@ -1,5 +1,6 @@
-The list of minimap picture numbers in MinimapTiles.lua (maps 0 and 1) comes from
-OpenMap, https://github.com/openmap-world/openmap, under this licence:
+The list of minimap picture numbers in MinimapTiles.lua (maps 0 and 1) and the list of map
+pieces in StitchedTiles.lua come from OpenMap, https://github.com/openmap-world/openmap, under
+the licence below. It covers the lists only. No OpenMap pictures are included.
 
 MIT License
 

@@ -1,8 +1,8 @@
--- AlphaUtils: CustomSounds.lua
+-- AlphaUtils V2: CustomSounds.lua
 -- Your own sound files as Buff Reminder alerts, plus the "Custom Sounds" settings page.
 --
 -- How it works and why:
---   * Files live in Interface\AddOns\AlphaUtils\Sounds\ (.ogg or .mp3). Addons can
+--   * Files live in Interface\AddOns\AlphaUtilsV2\Sounds\ (.ogg or .mp3). Addons can
 --     only play files from the AddOns folder, and WoW gives addons no way to list a
 --     folder's contents or open it in Windows. So the page shows the folder path to
 --     copy, and you type each file's name to add it.
@@ -11,7 +11,7 @@
 --     A new file has to be in the folder before you log in or /reload.
 --   * There is no volume setting for addon sound files, so custom sounds play at your
 --     Master volume; the Alert volume slider only affects the game's built-in sounds.
---   * The list of added files is account-wide (AlphaUtilsSharedDB), because the files
+--   * The list of added files is account-wide (AlphaUtilsV2SharedDB), because the files
 --     are shared by all characters. Which sound each character uses stays per character.
 
 local _, ns = ...
@@ -19,7 +19,7 @@ local _, ns = ...
 local Module = {}
 ns.CustomSounds = Module
 
-local FOLDER = "Interface\\AddOns\\AlphaUtils\\Sounds\\"
+local FOLDER = "Interface\\AddOns\\AlphaUtilsV2\\Sounds\\"
 local KEY_PREFIX = "file:"
 local MAX_SOUNDS = 8 -- what fits on the settings page
 local VALID_EXTENSIONS = { ogg = true, mp3 = true }

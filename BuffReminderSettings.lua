@@ -1,5 +1,5 @@
--- AlphaUtils: BuffReminderSettings.lua
--- Two subcategories under Settings > AddOns > AlphaUtils:
+-- AlphaUtils V2: BuffReminderSettings.lua
+-- Two subcategories under Settings > AddOns > AlphaUtils V2:
 --   * "Buff Reminder" - on/off, expiry warning, visibility, size, position and sound
 --   * "Tracked Buffs" - one checkbox per buff, grouped by section. All start unticked.
 -- Built only with the current Settings API (Settings.RegisterVerticalLayoutSubcategory,
@@ -79,13 +79,13 @@ local function BuildOptionsPage(parent, db)
 	layout = ns.Settings.GetLayout(category, layout)
 
 	AddHeader(layout, "Reminder")
-	AddCheckbox(category, db, "enabled", "AlphaUtils_BR_Enabled", "Enable buff reminders",
+	AddCheckbox(category, db, "enabled", "AlphaUtilsV2_BR_Enabled", "Enable buff reminders",
 		"Show a small on-screen list of tracked buffs that are missing. Choose which buffs to track on the Tracked Buffs page.")
 	AddButton(layout, "Tracked buffs", "Choose buffs", function()
 		Module:OpenTrackedBuffs()
 	end, "Pick the buffs you want to be reminded about. Nothing is tracked until you choose.")
 
-	local expiry = Settings.RegisterAddOnSetting(category, "AlphaUtils_BR_ExpiryWarning", "expiryWarning", db,
+	local expiry = Settings.RegisterAddOnSetting(category, "AlphaUtilsV2_BR_ExpiryWarning", "expiryWarning", db,
 		Settings.VarType.Number, "Warn before a buff expires", ns.defaults.buffReminder.expiryWarning)
 	expiry:SetValueChangedCallback(OnReminderSettingChanged)
 	Settings.CreateDropdown(category, expiry, function()
@@ -98,16 +98,16 @@ local function BuildOptionsPage(parent, db)
 		return container:GetData()
 	end, "Also list tracked buffs that are about to run out, with a countdown, so you can refresh them in time.")
 
-	AddCheckbox(category, db, "hideInCombat", "AlphaUtils_BR_HideInCombat", "Hide in combat",
+	AddCheckbox(category, db, "hideInCombat", "AlphaUtilsV2_BR_HideInCombat", "Hide in combat",
 		"Hide the reminder while you are in combat. Anything still missing shows again when combat ends.")
-	AddCheckbox(category, db, "hideWhenResting", "AlphaUtils_BR_HideWhenResting", "Hide while resting",
+	AddCheckbox(category, db, "hideWhenResting", "AlphaUtilsV2_BR_HideWhenResting", "Hide while resting",
 		"Hide the reminder in inns and cities.")
 
 	AddHeader(layout, "Appearance")
-	AddCheckbox(category, db, "showIcons", "AlphaUtils_BR_ShowIcons", "Show buff icons",
+	AddCheckbox(category, db, "showIcons", "AlphaUtilsV2_BR_ShowIcons", "Show buff icons",
 		"Show each buff's icon next to its name.")
 
-	local scale = Settings.RegisterAddOnSetting(category, "AlphaUtils_BR_Scale", "scale", db,
+	local scale = Settings.RegisterAddOnSetting(category, "AlphaUtilsV2_BR_Scale", "scale", db,
 		Settings.VarType.Number, "Reminder size", ns.defaults.buffReminder.scale)
 	scale:SetValueChangedCallback(OnReminderSettingChanged)
 	optionSettings.scale = scale
@@ -121,7 +121,7 @@ local function BuildOptionsPage(parent, db)
 	end, "Move the reminder back to its default place. To move it yourself, open Edit Mode from the Game Menu (or type /alphautils move) and drag the highlighted box. Click the box for size options.")
 
 	AddHeader(layout, "Alert sound")
-	local sound = Settings.RegisterAddOnSetting(category, "AlphaUtils_BR_Sound", "sound", db,
+	local sound = Settings.RegisterAddOnSetting(category, "AlphaUtilsV2_BR_Sound", "sound", db,
 		Settings.VarType.String, "Alert sound", ns.defaults.buffReminder.sound)
 	sound:SetValueChangedCallback(OnSoundSettingChanged)
 	optionSettings.sound = sound
@@ -141,7 +141,7 @@ local function BuildOptionsPage(parent, db)
 		return container:GetData()
 	end, "Sound played when a tracked buff drops off or starts to expire. At most one alert every few seconds.\n\nChoose from the game's own sounds, or add your own files on the Custom Sounds page (/alphautils sounds).")
 
-	local volume = Settings.RegisterAddOnSetting(category, "AlphaUtils_BR_Volume", "volume", db,
+	local volume = Settings.RegisterAddOnSetting(category, "AlphaUtilsV2_BR_Volume", "volume", db,
 		Settings.VarType.Number, "Alert volume", ns.defaults.buffReminder.volume)
 	volume:SetValueChangedCallback(OnSoundSettingChanged)
 	local volumeOptions = Settings.CreateSliderOptions(0, 100, 5)
@@ -185,7 +185,7 @@ local function BuildTrackedPage(parent, db)
 					headerAdded = true
 				end
 				local label = entry.icon and LABEL_WITH_ICON:format(entry.icon, entry.label) or entry.label
-				local setting = Settings.RegisterAddOnSetting(category, "AlphaUtils_Track_" .. entry.key, entry.key,
+				local setting = Settings.RegisterAddOnSetting(category, "AlphaUtilsV2_Track_" .. entry.key, entry.key,
 					db.tracked, Settings.VarType.Boolean, label, false)
 				setting:SetValueChangedCallback(OnReminderSettingChanged)
 				Settings.CreateCheckbox(category, setting, BuildTooltip(entry))
@@ -208,7 +208,7 @@ end
 
 -- Lifecycle ------------------------------------------------------------------------------
 
--- Called from Core.lua on ADDON_LOADED, after the main AlphaUtils category exists and
+-- Called from Core.lua on ADDON_LOADED, after the main AlphaUtils V2 category exists and
 -- before it is registered (Settings.lua registers it in OnPostInitialize).
 function Module:OnInitialize(addonDB)
 	local parent = ns.Settings.category

@@ -1,10 +1,10 @@
--- AlphaUtils: BuffReminder.lua
+-- AlphaUtils V2: BuffReminder.lua
 -- Feature 5: a small on-screen list of tracked buffs that are missing (or about to
 -- expire), with an optional alert sound.
 --
 -- How it stays light:
 --   * Nothing is tracked by default. Until at least one buff is ticked in
---     Settings > AlphaUtils > Tracked Buffs, no events are registered at all.
+--     Settings > AlphaUtils V2 > Tracked Buffs, no events are registered at all.
 --   * Player auras are re-read only on UNIT_AURA for "player", batched to at most
 --     once per frame. Weapon enchants are re-read on WEAPON_ENCHANT_CHANGED,
 --     UNIT_INVENTORY_CHANGED and PLAYER_EQUIPMENT_CHANGED.
@@ -35,7 +35,7 @@ local INVSLOT_OFF = INVSLOT_OFFHAND or 17
 local ENCHANT_PERMANENT = (Enum and Enum.ItemEnchantType and Enum.ItemEnchantType.Permanent) or 1
 local ITEM_CLASS_WEAPON = (Enum and Enum.ItemClass and Enum.ItemClass.Weapon) or 2
 
-local db -- AlphaUtilsDB.buffReminder
+local db -- AlphaUtilsV2DB.buffReminder
 
 -- API wrappers: prefer the current namespaced API, fall back to older globals.
 local function GetSpellName(spellID)

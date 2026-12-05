@@ -1,293 +1,77 @@
--- AlphaUtils: Minimap.lua
--- Feature 1: double-click the minimap to expand it; double-click again to restore.
--- Feature 2: suppress the minimap ping on LEFT-click only.
+-- AlphaUtils V2: Minimap.lua
+-- The game's minimap: clicks, double-click, and the optional square shape.
 --
 -- ---------------------------------------------------------------------------
 -- HOW THE PING IS SUPPRESSED (so it can be checked in game)
 -- ---------------------------------------------------------------------------
--- The minimap ping is triggered from Blizzard Lua, not inside the engine. In the
+-- The minimap ping comes from Blizzard's Lua code, not from the game engine. In the
 -- WoW: Forever client (Blizzard_Minimap, Mainline/Minimap.xml and Minimap.lua,
 -- build 1.60.1) the Minimap frame declares
 --     <OnMouseUp method="OnClick"/>
--- and MinimapMixin:OnClick() turns the cursor position into map offsets and calls
---     Minimap:PingLocation(x, y)
--- for every mouse button. That function has no button check, and nothing else in
--- Blizzard_Minimap calls PingLocation.
+-- and MinimapMixin:OnClick() calls Minimap:PingLocation(x, y) for every mouse button.
 --
--- AlphaUtils replaces the Minimap's "OnMouseUp" script with a thin wrapper, using
--- Minimap:GetScript("OnMouseUp") and Minimap:SetScript("OnMouseUp", ...). See
--- InstallClickHandler() below.
---   * LeftButton:    the original handler is NOT called, so PingLocation never
---                    runs. The release is only used to detect a double-click.
---   * Other buttons: passed unchanged to the original handler, so right-click
---                    (and middle or extra buttons) behave exactly as default.
--- A double-click is two LeftButton releases, so neither one can ping.
--- Minimap:PingLocation itself is not modified, so pings from party members or
--- other addons are not affected.
+-- This file replaces the Minimap's "OnMouseUp" script with a thin wrapper, using
+-- Minimap:GetScript("OnMouseUp") and Minimap:SetScript("OnMouseUp", ...).
+--   * Left button:   the original handler is NOT called, so nothing pings. The release
+--                    is used for clicking icons and for the double-click.
+--   * Other buttons: passed unchanged to the original handler, so right-click works
+--                    exactly as it does without this addon.
+-- Minimap:PingLocation itself is not changed, so pings from your group still work.
 --
--- To check in game, print every ping call (a /reload removes the hook):
+-- To check in game, print every ping call (a /reload removes this):
 --     /run hooksecurefunc(Minimap, "PingLocation", function() print("ping") end)
 -- A left-click or double-click should print nothing; a right-click prints "ping".
 -- ---------------------------------------------------------------------------
 --
--- EXPANSION has two forms:
---   * "wide"    (outdoors): WideMap.lua opens a bigger window anchored at the
---                minimap's outer corner and draws the world from the game's map art,
---                so more ground is visible. The game's minimap can't do this itself:
---                its range is fixed by its zoom level, whatever its size.
---   * "magnify" (indoors, caves, dungeons - anywhere without usable map art): the
---                game's minimap is enlarged with Minimap:SetScale(), as in earlier
---                versions. Width and height grow by exactly the same factor. While it
---                is not at its default size it is pinned by the corner that faces the
---                nearest screen corner, and its anchors and scale are put back after.
--- The form switches automatically while expanded (e.g. walking into a cave).
---
--- Feature 4: optional square minimap (see "Square minimap" below). It only changes
--- the mask texture and the border art, so scaling, clicks, zoom and tracking are
--- unaffected.
+-- WHAT A LEFT-CLICK DOES
+--   * Double-click: opens the map window (MapWindow.lua), or closes it again. Not while
+--     Gathering Assist's radar has the minimap (GatheringRadar.lua): the minimap goes from
+--     normal to the map window, or from normal to the radar, never straight between the two.
+--   * Single click on an icon: points the direction arrow (DirectionArrow.lua) at it.
+--     The game can say WHAT is under the mouse but not WHERE it is, so the place is
+--     worked out from where the mouse is. A single click waits a moment first, in case
+--     it turns out to be half of a double-click.
 
 local _, ns = ...
 
 local Module = {}
 ns.Minimap = Module
 
-local TWEEN_DURATION = 0.25      -- seconds
-local DOUBLE_CLICK_WINDOW = 0.4  -- max seconds between the two left-button releases
+local DOUBLE_CLICK_WINDOW = 0.4  -- most seconds between the two left-button releases
 
 local originalOnMouseUp          -- Blizzard's handler (MinimapMixin:OnClick)
-local clickHandlerInstalled = false
+local originalOnMouseWheel
+local handlersInstalled = false
 local lastLeftUpTime             -- GetTime() of the previous left release on the map
+local pendingClick               -- timer: a single click waiting to see if it is a double
 
-local isExpanded = false         -- the state the user asked for (not persisted)
-local mode                       -- "wide" or "magnify" while not at rest, else nil
-local savedLayout                -- { scale, points } while the minimap is not at default
-local cornerAnchor               -- 1x1 helper frame pinned at the minimap's corner
-local nativeHidden = false       -- the game's minimap is faded out under the wide map
-local wantNativeHidden = false   -- what was last asked for (a change can wait for combat to end)
-
-local tween = { from = 1, to = 1, elapsed = 0 }
-local tweenDriver = CreateFrame("Frame") -- only carries an OnUpdate while animating
-
--- Helpers --------------------------------------------------------------------
-
--- SetScale/SetPoint on Minimap are only blocked if the frame is protected (for
--- example because another addon anchored a secure frame to it) during combat.
-local function CanModifyMinimap()
+-- Changing the minimap is only blocked if it is a protected frame (for example because
+-- another addon attached a secure button to it) while you are in combat.
+function Module.CanModify()
 	return not (InCombatLockdown() and Minimap:IsProtected())
 end
 
-local function GetExpansionFactor()
-	return 1 + ns.NormalizeExpansion(ns.db and ns.db.minimapExpansion) / 100
-end
-
--- Returns the corner of `frame` that faces the nearest screen corner, plus that
--- corner's position in UIParent coordinates.
-local function GetCornerInUIParentSpace(frame)
-	local left, bottom, width, height = frame:GetRect()
+-- The minimap's place and size on screen, in UIParent units: left, bottom, width, height.
+function Module:GetScreenRect()
+	local left, bottom, width, height = Minimap:GetRect()
 	if not left then
 		return nil
 	end
-	local ratio = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
-	left, bottom, width, height = left * ratio, bottom * ratio, width * ratio, height * ratio
-
-	local uiWidth, uiHeight = UIParent:GetSize()
-	local vertical = (bottom + height / 2 >= uiHeight / 2) and "TOP" or "BOTTOM"
-	local horizontal = (left + width / 2 >= uiWidth / 2) and "RIGHT" or "LEFT"
-	local x = (horizontal == "RIGHT") and (left + width) or left
-	local y = (vertical == "TOP") and (bottom + height) or bottom
-	return vertical .. horizontal, x, y
+	local ratio = Minimap:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	return left * ratio, bottom * ratio, width * ratio, height * ratio
 end
 
--- Remember the default layout, then pin the minimap by its corner so that
--- SetScale grows it away from that corner. The corner offset is 0, so it does not
--- move while the scale changes.
-local function SaveLayoutAndPinCorner()
-	local points = {}
-	for i = 1, Minimap:GetNumPoints() do
-		local point, relativeTo, relativePoint, x, y = Minimap:GetPoint(i)
-		points[i] = { point, relativeTo, relativePoint, x, y }
-	end
-	savedLayout = { scale = Minimap:GetScale(), points = points }
+-- Opening and closing the map window --------------------------------------------------
 
-	local corner, x, y = GetCornerInUIParentSpace(Minimap)
-	if not corner then
-		return -- not laid out yet; scale from the existing anchors instead
-	end
-	if not cornerAnchor then
-		cornerAnchor = CreateFrame("Frame", nil, UIParent)
-		cornerAnchor:SetSize(1, 1)
-	end
-	cornerAnchor:ClearAllPoints()
-	cornerAnchor:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
-
-	Minimap:ClearAllPoints()
-	Minimap:SetPoint(corner, cornerAnchor, "BOTTOMLEFT", 0, 0)
-end
-
-local function RestoreLayout()
-	if not savedLayout then
-		return
-	end
-	Minimap:SetScale(savedLayout.scale)
-	Minimap:ClearAllPoints()
-	for _, p in ipairs(savedLayout.points) do
-		Minimap:SetPoint(p[1], p[2] or Minimap:GetParent(), p[3], p[4], p[5])
-	end
-	savedLayout = nil
-end
-
-local function FinishTransition()
-	if not isExpanded then
-		RestoreLayout()
-		mode = nil
-	end
-end
-
--- Tween ----------------------------------------------------------------------
-
-local function StopTween()
-	tweenDriver:SetScript("OnUpdate", nil)
-end
-
-local function DeferApply()
-	StopTween()
-	ns:RunAfterCombat("minimap", function()
-		Module:Apply()
-	end)
-end
-
-local function OnTweenUpdate(_, elapsed)
-	if not CanModifyMinimap() then
-		DeferApply()
-		return
-	end
-	tween.elapsed = tween.elapsed + elapsed
-	local progress = math.min(tween.elapsed / TWEEN_DURATION, 1)
-	local eased = progress * progress * (3 - 2 * progress) -- smoothstep; 1 at the end
-	Minimap:SetScale(tween.from + (tween.to - tween.from) * eased)
-	if progress >= 1 then
-		StopTween()
-		FinishTransition()
-	end
-end
-
-local function StartTween(target, instant)
-	local current = Minimap:GetScale()
-	if instant or math.abs(current - target) < 0.0001 then
-		StopTween()
-		Minimap:SetScale(target)
-		FinishTransition()
-		return
-	end
-	tween.from, tween.to, tween.elapsed = current, target, 0
-	tweenDriver:SetScript("OnUpdate", OnTweenUpdate)
-end
-
--- Public API -----------------------------------------------------------------
-
--- Put a magnified minimap straight back to its default size and anchors.
-local function ResetMagnify()
-	StopTween()
-	if savedLayout then
-		Minimap:SetScale(savedLayout.scale)
-		RestoreLayout()
-	end
-end
-
--- Bring the map to the state that matches isExpanded, the expansion percentage and
--- whether the wide map can be drawn where the player is. Changes to the game's
--- minimap are deferred until after combat if they could be blocked.
-function Module:Apply(instant)
-	local wideMap = ns.WideMap
-	if isExpanded and wideMap and wideMap:IsAvailable() then
-		if savedLayout then
-			if not CanModifyMinimap() then
-				DeferApply()
-				return
-			end
-			ResetMagnify() -- leaving "magnify" (e.g. walked out of a cave)
-		end
-		if wideMap:Open(GetExpansionFactor(), instant) then
-			mode = "wide"
-			return
-		end
-	end
-
-	if mode == "wide" then
-		-- Collapsing, or the wide map stopped being available (switch instantly).
-		wideMap:Close(instant or isExpanded)
-		mode = nil
-		if not isExpanded then
-			return
-		end
-	end
-
-	if not CanModifyMinimap() then
-		DeferApply()
-		return
-	end
-
-	local target
-	if isExpanded then
-		if not savedLayout then
-			SaveLayoutAndPinCorner()
-		end
-		mode = "magnify"
-		target = savedLayout.scale * GetExpansionFactor()
-	elseif savedLayout then
-		target = savedLayout.scale
-	else
-		StopTween()
-		mode = nil
-		return -- already at default size and layout
-	end
-	StartTween(target, instant)
-end
+local isExpanded = false -- what the user asked for; starts closed every session
 
 function Module:SetExpanded(expanded, instant)
+	if expanded and ns.GatheringRadar:IsActive() then
+		return -- turn the radar off first
+	end
 	isExpanded = expanded and true or false
-	if ns.WideMap then
-		-- While expanded, the wide map watches zone/indoor changes and reports back
-		-- through OnWideMapAvailabilityChanged so the form can switch.
-		ns.WideMap:SetWatching(isExpanded)
-	end
-	self:Apply(instant)
-end
-
--- Called by WideMap.lua when the wide map becomes possible or impossible while
--- expanded (zone change, going indoors or outdoors, entering a dungeon).
-function Module:OnWideMapAvailabilityChanged()
-	if isExpanded then
-		self:Apply(true)
-	end
-end
-
--- The minimap's outer corner (the one facing the nearest screen corner), its
--- position, and the minimap's size, all in UIParent units. Used to place the wide map.
-function Module:GetScreenRect()
-	local corner, x, y = GetCornerInUIParentSpace(Minimap)
-	if not corner then
-		return nil
-	end
-	local ratio = Minimap:GetEffectiveScale() / UIParent:GetEffectiveScale()
-	return corner, x, y, Minimap:GetWidth() * ratio, Minimap:GetHeight() * ratio
-end
-
--- Fade the game's minimap (and the frame and buttons attached to it) out while the
--- wide map covers it, so no part of the round frame shows around the wide map.
-function Module:SetNativeHidden(hidden)
-	wantNativeHidden = hidden and true or false
-	if wantNativeHidden == nativeHidden then
-		return -- a change still waiting for combat to end re-reads wantNativeHidden
-	end
-	if not CanModifyMinimap() then
-		ns:RunAfterCombat("minimapAlpha", function()
-			Module:SetNativeHidden(wantNativeHidden)
-		end)
-		return
-	end
-	nativeHidden = wantNativeHidden
-	Minimap:SetAlpha(nativeHidden and 0 or 1)
+	ns.MapWindow:SetOpen(isExpanded, instant)
+	ns.MinimapButton:Update()
 end
 
 function Module:Toggle()
@@ -298,28 +82,25 @@ function Module:IsExpanded()
 	return isExpanded
 end
 
--- Called by the settings slider. Only resizes if the minimap is expanded.
-function Module:OnExpansionChanged()
-	if isExpanded then
-		self:Apply()
-	end
+-- The map window had to close by itself.
+function Module:OnWindowClosed()
+	isExpanded = false
+	ns.MinimapButton:Update()
 end
 
--- Square minimap -------------------------------------------------------------
+-- Square minimap ----------------------------------------------------------------------
 -- In the Forever client the round look comes from two things, both set by
 -- MinimapClusterMixin:UpdateMinimapConfig() (Blizzard_Minimap/Camelot/Minimap.lua):
 --   * Minimap:SetMaskTexture("ui-hud-minimap-frame-generic-mask")  - the round cut-out
 --   * MinimapCompassTexture (+ MinimapCompassTextureUnderlay when rotating) - the ring
 -- Square mode swaps the mask for a solid square texture, hides the ring, and draws a
--- square frame in the same style. Blizzard re-runs UpdateMinimapConfig when the
--- "Rotate Minimap" option changes, so a hooksecurefunc post-hook re-applies square
--- mode afterwards. Switching back to round calls Blizzard's own UpdateMinimapConfig
--- to restore the original mask and ring exactly.
--- (The retail-only HybridMinimap used in a few special zones keeps its own round
--- mask; Forever does not appear to use it.)
+-- square frame in the same style. Blizzard runs UpdateMinimapConfig again when the
+-- "Rotate Minimap" option changes, so a post-hook puts square mode back afterwards.
+-- While the minimap sits in the map window (LiveIcons.lua) it always uses the square mask, and
+-- in Gathering Assist's radar always the round one.
 
 local SQUARE_MASK = "Interface\\Buttons\\WHITE8X8"
-local ROUND_MASK_FALLBACK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+local ROUND_MASK = "ui-hud-minimap-frame-generic-mask" -- what Blizzard sets
 
 -- The square frame copies Forever's round frame (atlas "UI-HUD-Minimap-Frame", drawn
 -- from its "-c60" Forever art): a bevelled bronze band with a dark outline, a soft
@@ -375,7 +156,7 @@ local function IsSquareWanted()
 	return ns.db and ns.db.squareMinimap and true or false
 end
 
--- Shape changes touch Minimap and MinimapCluster children.
+-- Shape changes touch Minimap and MinimapCluster's children.
 local function CanModifyShape()
 	if not InCombatLockdown() then
 		return true
@@ -383,8 +164,8 @@ local function CanModifyShape()
 	return not (Minimap:IsProtected() or (MinimapCluster and MinimapCluster:IsProtected()))
 end
 
--- Build the square bronze frame around `target` (the minimap here, and the wide map
--- in WideMap.lua). The frame's textures belong to a new frame parented to `parent`.
+-- Build the square bronze frame around `target` (the minimap here, and the map window
+-- in MapWindow.lua). The frame's textures belong to a new frame parented to `parent`.
 -- With resizable = true the seams are re-placed whenever the target changes size.
 local function CreateBronzeSquareFrame(target, parent, resizable)
 	local holder = CreateFrame("Frame", nil, parent or target)
@@ -451,6 +232,11 @@ local function CreateBronzeSquareFrame(target, parent, resizable)
 end
 Module.CreateBronzeSquareFrame = CreateBronzeSquareFrame
 
+-- The cut-out the minimap needs while it is away from its own place.
+local function EmbeddedMask()
+	return ns.LiveIcons:IsRound() and ROUND_MASK or SQUARE_MASK
+end
+
 local function GetSquareBorder()
 	if not squareBorder then
 		squareBorder = CreateBronzeSquareFrame(Minimap, Minimap, false)
@@ -458,8 +244,8 @@ local function GetSquareBorder()
 	return squareBorder
 end
 
--- Ask LibDBIcon (used by many addons for their minimap buttons) to re-place its
--- buttons for the new shape. Does nothing if no addon has loaded LibDBIcon.
+-- Ask LibDBIcon (used by many addons for their minimap buttons) to place its buttons
+-- again for the new shape. Does nothing if no addon has loaded LibDBIcon.
 local function RefreshMinimapButtons()
 	local libDBIcon = LibStub and LibStub("LibDBIcon-1.0", true)
 	if libDBIcon and libDBIcon.GetButtonList and libDBIcon.Refresh then
@@ -467,6 +253,20 @@ local function RefreshMinimapButtons()
 			libDBIcon:Refresh(name)
 		end
 	end
+end
+
+-- GetMinimapShape() is how minimap-button addons ask for the shape. It is made here only
+-- if no other addon has made it already.
+local ownShapeFunction
+if not GetMinimapShape then
+	ownShapeFunction = function()
+		local square = squareApplied
+		if ns.LiveIcons and ns.LiveIcons:IsEmbedded() then
+			square = not ns.LiveIcons:IsRound()
+		end
+		return square and "SQUARE" or "ROUND"
+	end
+	GetMinimapShape = ownShapeFunction
 end
 
 local function ApplySquareVisuals()
@@ -488,9 +288,9 @@ local function ApplyRoundVisuals()
 		MinimapCompassTexture:Show()
 	end
 	if MinimapCluster and MinimapCluster.UpdateMinimapConfig then
-		MinimapCluster:UpdateMinimapConfig() -- Blizzard restores mask, ring and underlay
+		MinimapCluster:UpdateMinimapConfig() -- Blizzard puts back the mask, ring and underlay
 	else
-		Minimap:SetMaskTexture(ROUND_MASK_FALLBACK)
+		Minimap:SetMaskTexture(ROUND_MASK)
 	end
 end
 
@@ -498,22 +298,25 @@ local function InstallShapeHook()
 	if shapeHookInstalled or not (MinimapCluster and MinimapCluster.UpdateMinimapConfig) then
 		return
 	end
+	shapeHookInstalled = true
 	hooksecurefunc(MinimapCluster, "UpdateMinimapConfig", function()
-		if squareApplied then
-			if CanModifyShape() then
-				ApplySquareVisuals()
-			else
-				ns:RunAfterCombat("minimapShape", function()
-					Module:ApplyShape()
-				end)
-			end
+		if not (squareApplied or ns.LiveIcons:IsEmbedded()) then
+			return
+		end
+		if not CanModifyShape() then
+			ns:RunAfterCombat("minimapShape", function()
+				Module:ApplyShape()
+			end)
+		elseif ns.LiveIcons:IsEmbedded() then
+			Minimap:SetMaskTexture(EmbeddedMask())
+		else
+			ApplySquareVisuals()
 		end
 	end)
-	shapeHookInstalled = true
 end
 
--- Apply the shape chosen in the settings. Until square mode is turned on for the
--- first time this does nothing, so the default minimap is left completely untouched.
+-- Apply the shape chosen in the settings. Until square mode is turned on for the first
+-- time this changes nothing, so the normal minimap is left alone.
 function Module:ApplyShape()
 	if not CanModifyShape() then
 		ns:RunAfterCombat("minimapShape", function()
@@ -522,6 +325,9 @@ function Module:ApplyShape()
 		return
 	end
 	InstallShapeHook()
+	if ns.LiveIcons:IsEmbedded() then
+		return -- OnLiveIconsRestored applies it when the map window or radar closes
+	end
 	if IsSquareWanted() then
 		squareApplied = true
 		ApplySquareVisuals()
@@ -531,29 +337,174 @@ function Module:ApplyShape()
 		ApplyRoundVisuals()
 		RefreshMinimapButtons()
 	end
-	if ns.WideMap then
-		ns.WideMap:UpdateShape() -- the wide map follows the same shape
-	end
+	ns.MinimapButton:Update()
 end
 
 function Module:IsSquare()
 	return squareApplied
 end
 
--- GetMinimapShape() is the long-standing convention minimap-button addons (e.g.
--- LibDBIcon) use to place their buttons. It is defined only if no other addon has
--- defined it already.
-if not GetMinimapShape then
-	function GetMinimapShape()
-		return squareApplied and "SQUARE" or "ROUND"
+-- The minimap has just been put into the map window or the radar.
+function Module:OnLiveIconsEmbedded()
+	InstallShapeHook()
+	Minimap:SetMaskTexture(EmbeddedMask())
+	ns.MinimapButton:Update()
+end
+
+-- The minimap is back in its own place: give it back its shape.
+function Module:OnLiveIconsRestored()
+	ns.MinimapButton:Update()
+	if IsSquareWanted() or squareApplied then
+		self:ApplyShape()
+		return
+	end
+	-- Another addon may be drawing a square minimap of its own.
+	local shape = GetMinimapShape and GetMinimapShape ~= ownShapeFunction and GetMinimapShape()
+	Minimap:SetMaskTexture(shape == "SQUARE" and SQUARE_MASK or ROUND_MASK)
+end
+
+-- Which icon is under the mouse -------------------------------------------------------
+
+-- Keep the first line of an icon's name, without colour codes and pictures.
+local function CleanName(text)
+	text = text:gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:]*:", ""):gsub("|r", "")
+	text = text:match("^%s*([^\n]-)%s*$") or text:match("^%s*([^\n]*)") or ""
+	if text == "" then
+		return nil
+	end
+	return text
+end
+
+-- Returns true and the icon's name if the mouse is on one of the minimap's icons. This is
+-- the same question the game asks to fill in the minimap's tooltip. The name is nil when
+-- the game hides it.
+local function ReadIconUnderMouse()
+	if not (C_TooltipInfo and C_TooltipInfo.GetMinimapMouseover) then
+		return false
+	end
+	local ok, data = pcall(C_TooltipInfo.GetMinimapMouseover)
+	if not ok or not data then
+		return false
+	end
+	if ns.IsSecret(data) then
+		return true
+	end
+	local lines = data.lines
+	if not lines then
+		return false
+	end
+	if ns.IsSecret(lines) then
+		return true
+	end
+	local first = lines[1]
+	if not first then
+		return false
+	end
+	if ns.IsSecret(first) then
+		return true
+	end
+	local text = first.leftText
+	if not text then
+		return false
+	end
+	if ns.IsSecret(text) then
+		return true
+	end
+	if text == "" then
+		return false
+	end
+	return true, CleanName(text)
+end
+
+local function IsRotating()
+	if C_Minimap and C_Minimap.IsRotateMinimapIgnored and C_Minimap.IsRotateMinimapIgnored() then
+		return false
+	end
+	return GetCVar and GetCVar("rotateMinimap") == "1"
+end
+
+-- The world place under the mouse on the normal, small minimap.
+local function MouseToWorld()
+	local world, x, y = ns.World.GetPlayer()
+	local radius = C_Minimap and C_Minimap.GetViewRadius and C_Minimap.GetViewRadius()
+	if not world or not radius or ns.IsSecret(radius) or radius <= 0 then
+		return nil
+	end
+	local centerX, centerY = Minimap:GetCenter()
+	if not centerX then
+		return nil
+	end
+	local scale = Minimap:GetEffectiveScale()
+	local cursorX, cursorY = GetCursorPosition()
+	local yardsPerPixel = radius / (Minimap:GetWidth() / 2)
+	local right = (cursorX / scale - centerX) * yardsPerPixel
+	local up = (cursorY / scale - centerY) * yardsPerPixel
+	if IsRotating() then
+		local facing = ns.World.GetFacing()
+		if not facing then
+			return nil
+		end
+		local sin, cos = math.sin(facing), math.cos(facing)
+		return world, x + up * cos + right * sin, y + up * sin - right * cos
+	end
+	return world, x + up, y - right
+end
+
+-- What the arrow should point at if the mouse is on a minimap icon, or nil.
+local function FindIconTarget()
+	local found, name = ReadIconUnderMouse()
+	if not found then
+		return nil
+	end
+	local world, x, y
+	if ns.LiveIcons:IsEmbedded() then
+		world, x, y = ns.MapWindow:MouseToWorld()
+	else
+		world, x, y = MouseToWorld()
+	end
+	if not world then
+		return nil
+	end
+	return { world = world, x = x, y = y, name = name }
+end
+
+-- Clicks ------------------------------------------------------------------------------
+
+local function CancelPendingClick()
+	if pendingClick then
+		pendingClick:Cancel()
+		pendingClick = nil
 	end
 end
 
--- Click handling (ping suppression + double-click) ---------------------------
+-- A left click anywhere on the minimap or the map window. `target` is what the arrow
+-- should point at, or nil if no icon was clicked.
+function Module:HandleLeftClick(target)
+	CancelPendingClick()
+	local now = GetTime()
+	if lastLeftUpTime and now - lastLeftUpTime <= DOUBLE_CLICK_WINDOW then
+		lastLeftUpTime = nil -- a third click starts a new pair
+		self:Toggle()
+		return
+	end
+	lastLeftUpTime = now
+	if target then
+		pendingClick = C_Timer.NewTimer(DOUBLE_CLICK_WINDOW, function()
+			pendingClick = nil
+			ns.DirectionArrow:SetTarget(target)
+		end)
+	end
+end
 
--- Same "is the click on the map" test Blizzard's OnClick uses (a circle), or the
--- whole square when square mode is on.
-local function IsCursorOverMap(frame)
+-- The mouse was used for something else (dragging), so this is not part of a double-click.
+function Module:ForgetClick()
+	lastLeftUpTime = nil
+	CancelPendingClick()
+end
+
+-- Same "is the click on the map" test Blizzard's OnClick uses (a circle), or the whole
+-- square when square mode is on.
+local function IsMouseOverMap(frame)
 	local centerX, centerY = frame:GetCenter()
 	if not centerX then
 		return false
@@ -570,47 +521,72 @@ end
 
 local function OnMinimapMouseUp(self, button, ...)
 	if button ~= "LeftButton" then
-		-- Right-click and every other button: unchanged default behaviour.
+		-- Right-click and every other button: exactly as without this addon.
 		if originalOnMouseUp then
 			return originalOnMouseUp(self, button, ...)
 		end
 		return
 	end
 
-	-- LeftButton: the original handler (which calls Minimap:PingLocation) is
-	-- deliberately not called. This is the ping suppression.
-	if not IsCursorOverMap(self) then
-		lastLeftUpTime = nil
+	-- Left button: the original handler (which calls Minimap:PingLocation) is deliberately
+	-- not called. This is the ping suppression.
+	if ns.LiveIcons:IsEmbedded() then
+		if ns.MapWindow:EndDrag() then
+			Module:ForgetClick()
+			return
+		end
+	elseif not IsMouseOverMap(self) then
+		Module:ForgetClick()
 		return
 	end
-	local now = GetTime()
-	if lastLeftUpTime and (now - lastLeftUpTime) <= DOUBLE_CLICK_WINDOW then
-		lastLeftUpTime = nil -- a third click starts a new pair
-		Module:Toggle()
-	else
-		lastLeftUpTime = now
+	Module:HandleLeftClick(FindIconTarget())
+end
+
+local function OnMinimapMouseDown(_, button)
+	if button == "LeftButton" and ns.LiveIcons:IsEmbedded() then
+		ns.MapWindow:BeginDrag()
 	end
 end
 
-local function InstallClickHandler()
-	if clickHandlerInstalled then
+local function OnMinimapMouseWheel(self, delta, ...)
+	if ns.LiveIcons:IsEmbedded() then
+		ns.MapWindow:OnWheel(delta)
+	elseif originalOnMouseWheel then
+		return originalOnMouseWheel(self, delta, ...)
+	end
+end
+
+local function InstallHandlers()
+	if handlersInstalled then
 		return
 	end
-	if not CanModifyMinimap() then
-		ns:RunAfterCombat("minimapClickHandler", InstallClickHandler)
+	if not Module.CanModify() then
+		ns:RunAfterCombat("minimapHandlers", InstallHandlers)
 		return
 	end
+	handlersInstalled = true
 	originalOnMouseUp = Minimap:GetScript("OnMouseUp")
 	Minimap:SetScript("OnMouseUp", OnMinimapMouseUp)
-	clickHandlerInstalled = true
+	originalOnMouseWheel = Minimap:GetScript("OnMouseWheel")
+	Minimap:SetScript("OnMouseWheel", OnMinimapMouseWheel)
+	Minimap:HookScript("OnMouseDown", OnMinimapMouseDown)
 end
 
 function Module:OnEnable()
 	if not Minimap then
 		return
 	end
-	InstallClickHandler()
+	InstallHandlers()
 	self:ApplyShape()
+	-- The minimap has to be in its own place while Edit Mode is open.
+	if EventRegistry and EventRegistry.RegisterCallback then
+		EventRegistry:RegisterCallback("EditMode.Enter", function()
+			if isExpanded then
+				Module:SetExpanded(false, true)
+			end
+			ns.GatheringRadar:SetActive(false)
+		end, Module)
+	end
 end
 
 ns:RegisterModule(Module)

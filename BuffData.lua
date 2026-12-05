@@ -1,4 +1,4 @@
--- AlphaUtils: BuffData.lua
+-- AlphaUtils V2: BuffData.lua
 -- The list of buffs the Buff Reminder can track, and the alert sounds it offers.
 --
 -- Spell IDs were checked against the WoW: Forever database on Wowhead (Nov 2026).

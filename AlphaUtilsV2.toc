@@ -1,0 +1,33 @@
+## Interface: 16001
+## Title: AlphaUtils V2
+## Notes: A movable, resizable map window for the minimap, a gathering radar with the shortest route, points of interest, a direction arrow and a buff reminder.
+## Version: 2.3.0
+## SavedVariablesPerCharacter: AlphaUtilsV2DB
+## SavedVariables: AlphaUtilsV2SharedDB
+
+# Interface 16001 = WoW: Forever 1.60.1. Check in game with: /dump select(4, GetBuildInfo())
+# Turn the first AlphaUtils off. If it is on, this version does nothing.
+
+Core.lua
+World.lua
+Minimap.lua
+LiveIcons.lua
+MinimapTiles.lua
+StitchedTiles.lua
+MapGround.lua
+MapWindow.lua
+MapPins.lua
+QuestIcons.lua
+PointsOfInterest.lua
+DirectionArrow.lua
+GatheringData.lua
+GatheringRoute.lua
+GatheringScan.lua
+GatheringRadar.lua
+MinimapButton.lua
+Settings.lua
+PointsOfInterestSettings.lua
+BuffData.lua
+BuffReminder.lua
+BuffReminderSettings.lua
+CustomSounds.lua

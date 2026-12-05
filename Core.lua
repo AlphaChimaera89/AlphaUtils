@@ -1,28 +1,60 @@
--- AlphaUtils: Core.lua
--- Shared namespace, saved variables, module bootstrap and the combat-deferral helper.
+-- AlphaUtils V2: Core.lua
+-- Shared namespace, saved settings, module start-up and the "wait for combat to end" helper.
 --
--- Everything lives in the private addon namespace table `ns`. The only globals this
--- addon creates are:
---   * AlphaUtilsDB       - SavedVariablesPerCharacter (settings), declared in the TOC
---   * AlphaUtilsSharedDB - SavedVariables, account-wide (the custom sound list)
---   * SLASH_ALPHAUTILS1 / SlashCmdList.ALPHAUTILS - in Settings.lua; WoW requires
---     slash commands to be registered through these globals.
+-- Everything lives in the private addon table `ns`. The only globals this addon creates:
+--   * AlphaUtilsV2DB       - settings per character (declared in the TOC)
+--   * AlphaUtilsV2SharedDB - settings for the whole account (the custom sound list)
+--   * SLASH_ALPHAUTILSV21, SLASH_ALPHAUTILSV22, SlashCmdList.ALPHAUTILSV2 - the chat
+--     command, in Settings.lua. WoW requires chat commands to be made this way.
+--   * GetMinimapShape - a function other addons look for, in Minimap.lua. Only made if no
+--     other addon has made it already.
 --
--- (Minimap.lua also defines the conventional GetMinimapShape() global, and only if
--- no other addon has defined it.)
+-- If the first AlphaUtils is turned on, this version stays off, because both would try to
+-- change the same minimap.
 --
--- Adding a feature later: create a new file, build a module table with optional
--- OnInitialize(db) / OnPostInitialize() / OnEnable() methods, call
--- ns:RegisterModule(module), and list the file in AlphaUtils.toc.
---   OnInitialize     - ADDON_LOADED, saved variables ready (create settings here)
+-- Adding a feature later: make a new file, build a module table with any of
+-- OnInitialize(db), OnPostInitialize() and OnEnable(), call ns:RegisterModule(module), and
+-- list the file in AlphaUtilsV2.toc.
+--   OnInitialize     - saved settings are ready (make settings pages here)
 --   OnPostInitialize - right after every module's OnInitialize
---   OnEnable         - PLAYER_LOGIN, the UI is fully loaded
+--   OnEnable         - the player is logging in and the whole UI is loaded
 
 local addonName, ns = ...
 
 ns.defaults = {
-	minimapExpansion = 50, -- percent, 0 to 100 in steps of 10
+
+	mapDetail = true,      -- draw the map from the game's minimap pictures
+	mapZoomSteps = 0,      -- mouse-wheel steps from the minimap's own scale (0 = same scale)
+	mapLocked = false,     -- true = the window can't be moved or resized
+	mapFade = {
+		moving = false,      -- fade the window while you move
+		combat = false,      -- and while you fight
+		strength = 50,       -- percent still visible when faded
+	},
+	-- mapPosition = { x = left, y = top } is made when the window is moved or resized
+	-- mapSize = { width = n, height = n } is made when the window is resized
 	squareMinimap = false,
+	poi = {
+		useQuestie = true,   -- show places from Questie when it is installed
+		quests = true,       -- and quest icons
+		-- One entry per kind of place. Used only where the game's own minimap tracking
+		-- doesn't have a switch for it (see PointsOfInterest.lua).
+		kinds = { vendor = false, spiritHealer = false },
+	},
+	arrow = {
+		enabled = true,
+		scale = 100,         -- percent
+		-- position = { x = n, y = n } is made when the arrow is moved
+	},
+	gathering = {
+		scale = 100,               -- radar size in percent (100 to 200)
+		terrainTransparency = 50,  -- percent: 0 = solid ground, 100 = no ground
+		-- restoreRotate = "0" or "1" is kept only while the radar has switched "Rotate Minimap"
+		-- on, so it can be put back at the next login if the game closed meanwhile
+	},
+	minimapButton = {
+		angle = 225,         -- degrees around the minimap (0 = right, 90 = top)
+	},
 	buffReminder = {
 		enabled = true,
 		tracked = {},          -- [buffKey] = true; nothing is tracked by default
@@ -35,19 +67,17 @@ ns.defaults = {
 		volume = 80,           -- percent
 		-- position = { x = n, y = n } is created when the reminder is moved
 	},
-	wideMapDetail = true,      -- draw the wide map from the game's minimap pictures
-	wideMapZoomSteps = 0,      -- mouse-wheel steps from the minimap's own scale (0 = same scale)
 }
 
 -- Account-wide data, shared by all characters.
 ns.sharedDefaults = {
-	customSounds = {}, -- file names in Interface\AddOns\AlphaUtils\Sounds, in the order added
+	customSounds = {}, -- file names in Interface\AddOns\AlphaUtilsV2\Sounds, in the order added
 }
 
 ns.modules = {}
 
--- True if `value` is one of the "secret" values the game hands addons while an addon
--- restriction is active (see BuffReminder.lua). Such values can't be compared.
+-- True if `value` is one of the "secret" values the game gives addons while a restriction
+-- is active (see BuffReminder.lua). Such values can't be compared or used in sums.
 function ns.IsSecret(value)
 	if issecretvalue and issecretvalue(value) then
 		return true
@@ -68,19 +98,13 @@ function ns:RegisterModule(module)
 	self.modules[#self.modules + 1] = module
 end
 
--- Clamp to 0..100 and snap to the nearest step of 10.
-function ns.NormalizeExpansion(value)
-	value = tonumber(value) or ns.defaults.minimapExpansion
-	value = math.floor(value / 10 + 0.5) * 10
-	return math.max(0, math.min(100, value))
-end
 
 local eventFrame = CreateFrame("Frame")
 
--- Combat deferral ------------------------------------------------------------
--- Changes that could be blocked by combat lockdown are queued here and run once
--- PLAYER_REGEN_ENABLED fires. The event is only registered while something is
--- queued. Queuing the same key again replaces the earlier entry.
+-- Waiting for combat to end -----------------------------------------------------------
+-- Changes the game could block during combat are stored here and run when combat ends.
+-- The event is only listened to while something is waiting. Using the same key again
+-- replaces the earlier change.
 local deferred = {}
 
 function ns:RunAfterCombat(key, func)
@@ -97,8 +121,8 @@ local function FlushDeferred()
 	end
 end
 
--- Bootstrap ------------------------------------------------------------------
--- Fill in missing keys from the defaults. Nested tables are copied, never shared.
+-- Start-up ---------------------------------------------------------------------------
+-- Fill in missing settings from the defaults. Nested tables are copied, never shared.
 local function ApplyDefaults(target, defaults)
 	for key, value in pairs(defaults) do
 		if type(value) == "table" then
@@ -113,20 +137,21 @@ local function ApplyDefaults(target, defaults)
 end
 
 local function InitializeDB()
-	if type(AlphaUtilsDB) ~= "table" then
-		AlphaUtilsDB = {}
+	if type(AlphaUtilsV2DB) ~= "table" then
+		AlphaUtilsV2DB = {}
 	end
-	local db = AlphaUtilsDB
+	local db = AlphaUtilsV2DB
 	ApplyDefaults(db, ns.defaults)
-	db.minimapExpansion = ns.NormalizeExpansion(db.minimapExpansion)
-	db.wideMapScale = nil -- version 1.3's zoom, chosen for the painted map; no longer used
+	if type(db.mapSize) ~= "table" or not (tonumber(db.mapSize.width) and tonumber(db.mapSize.height)) then
+		db.mapSize = nil
+	end
 	ns.db = db
 
-	if type(AlphaUtilsSharedDB) ~= "table" then
-		AlphaUtilsSharedDB = {}
+	if type(AlphaUtilsV2SharedDB) ~= "table" then
+		AlphaUtilsV2SharedDB = {}
 	end
-	ApplyDefaults(AlphaUtilsSharedDB, ns.sharedDefaults)
-	ns.sharedDB = AlphaUtilsSharedDB
+	ApplyDefaults(AlphaUtilsV2SharedDB, ns.sharedDefaults)
+	ns.sharedDB = AlphaUtilsV2SharedDB
 end
 
 local function CallModules(method, ...)
@@ -137,16 +162,30 @@ local function CallModules(method, ...)
 	end
 end
 
+-- The first AlphaUtils loads before this one (addons load in name order).
+local function IsFirstVersionOn()
+	local isLoaded = C_AddOns and C_AddOns.IsAddOnLoaded
+	return isLoaded and isLoaded("AlphaUtils") and true or false
+end
+
 eventFrame:SetScript("OnEvent", function(self, event, arg1)
 	if event == "ADDON_LOADED" then
 		if arg1 == addonName then
 			self:UnregisterEvent("ADDON_LOADED")
+			if IsFirstVersionOn() then
+				ns.disabled = true
+				return
+			end
 			InitializeDB()
 			CallModules("OnInitialize", ns.db)
 			CallModules("OnPostInitialize")
 		end
 	elseif event == "PLAYER_LOGIN" then
 		self:UnregisterEvent("PLAYER_LOGIN")
+		if ns.disabled then
+			print("AlphaUtils V2 is off because the first AlphaUtils is also on. Turn one of them off in the AddOns list, then type /reload.")
+			return
+		end
 		CallModules("OnEnable")
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		FlushDeferred()
