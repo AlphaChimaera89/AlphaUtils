@@ -1,10 +1,13 @@
 -- AlphaUtils V2: GatheringData.lua
--- Which minimap icons are herbs and ore, the skill each one needs, and how hard it is for you.
--- Used by Gathering Assist (GatheringScan.lua and GatheringRadar.lua).
+-- Every herb and ore node in WoW: Forever, the skill each one needs, and how hard it is for you.
+-- Used by Gathering Assist (GatheringRadar.lua, GatheringNodes.lua) and by the skill lines on
+-- the tooltip of herbs and ore in the world (GatheringTooltip.lua).
 --
--- The names are the ones the minimap's tooltip shows (English game client). The skill levels
--- are the game's own rules for these nodes. If Forever adds a herb or ore that is missing
--- here, add one line to the list below.
+-- WHERE THE LIST COMES FROM
+-- Wowhead's database for WoW: Forever (its "Herbs" and "Mining Nodes" object lists, checked
+-- December 2026): each node's English name, the skill it needs and the game's object numbers
+-- for it (one node can have several). The object number lets a node be recognised even in a
+-- game client in another language. If Forever adds a node that is missing here, add one line.
 --
 -- HOW HARD A NODE IS (the game's colours)
 --   red     your skill is below what the node needs: you can't gather it yet
@@ -20,25 +23,87 @@ ns.GatheringData = Data
 
 local HERBALISM, MINING = 182, 186 -- the game's skill numbers
 
+-- { name, skill needed, object numbers... }
 local HERBS = {
-	["Peacebloom"] = 1, ["Silverleaf"] = 1, ["Earthroot"] = 15, ["Mageroyal"] = 50,
-	["Briarthorn"] = 70, ["Stranglekelp"] = 85, ["Bruiseweed"] = 100, ["Wild Steelbloom"] = 115,
-	["Grave Moss"] = 120, ["Kingsblood"] = 125, ["Liferoot"] = 150, ["Fadeleaf"] = 160,
-	["Goldthorn"] = 170, ["Khadgar's Whisker"] = 185, ["Wintersbite"] = 195, ["Firebloom"] = 205,
-	["Purple Lotus"] = 210, ["Arthas' Tears"] = 220, ["Sungrass"] = 230, ["Blindweed"] = 235,
-	["Ghost Mushroom"] = 245, ["Gromsblood"] = 250, ["Golden Sansam"] = 260, ["Dreamfoil"] = 270,
-	["Mountain Silversage"] = 280, ["Plaguebloom"] = 285, ["Icecap"] = 290, ["Black Lotus"] = 300,
-	["Bloodvine"] = 300,
+	{ "Peacebloom", 1, 1618, 3724 },
+	{ "Silverleaf", 1, 1617, 3725 },
+	{ "Wilted Peacebloom", 1, 656160 },
+	{ "Stunted Silverleaf", 1, 656161 },
+	{ "Earthroot", 15, 1619, 3726 },
+	{ "Mageroyal", 50, 1620, 3727 },
+	{ "Briarthorn", 70, 1621, 3729 },
+	{ "Stranglekelp", 85, 2045, 618987 },
+	{ "Bruiseweed", 100, 1622, 3730 },
+	{ "Wild Steelbloom", 115, 1623 },
+	{ "Grave Moss", 120, 1628 },
+	{ "Kingsblood", 125, 1624 },
+	{ "Nightmare Moss", 125, 439557 },
+	{ "Liferoot", 150, 2041 },
+	{ "Fadeleaf", 160, 2042 },
+	{ "Goldthorn", 170, 2046 },
+	{ "Khadgar's Whisker", 185, 2043 },
+	{ "Wintersbite", 195, 2044 },
+	{ "Firebloom", 205, 2866 },
+	{ "Dreamroot", 205, 439627 },
+	{ "Purple Lotus", 210, 142140, 180165 },
+	{ "Arthas' Tears", 220, 142141, 176642 },
+	{ "Sungrass", 230, 142142, 176636, 180164 },
+	{ "Blindweed", 235, 142143 },
+	{ "Ghost Mushroom", 245, 142144 },
+	{ "Gromsblood", 250, 142145, 176637 },
+	{ "Moonroot", 250, 439810 },
+	{ "Star Lotus", 250, 439762 },
+	{ "Golden Sansam", 260, 176583, 176638, 180167 },
+	{ "Dreamfoil", 270, 176584, 176639, 180168 },
+	{ "Mountain Silversage", 280, 176586, 176640, 180166 },
+	{ "Plaguebloom", 285, 176587, 176641 },
+	{ "Icecap", 290, 176588 },
+	{ "Black Lotus", 300, 176589 },
+	{ "Demonsage", 300, 566786 },
+	{ "Marefoil", 300, 566788 },
+	-- Quest and event plants that Wowhead lists with the herbs (Herbalism 1).
+	{ "Beached Sea Creature", 1, 175207 },
+	{ "Doom Weed", 1, 176753 },
+	{ "Gloom Weed", 1, 175566 },
+	{ "Hyjal Silphium", 1, 654624 },
+	{ "Incendia Agave", 1, 175928 },
+	{ "Serpentbloom", 1, 13891 },
+	{ "Skeletal Sea Turtle", 1, 176189 },
+	{ "Tomb Weed", 1, 694732 },
+	{ "Violet Tragan", 1, 141853 },
 }
 
 local ORES = {
-	["Copper Vein"] = 1, ["Tin Vein"] = 65, ["Incendicite Mineral Vein"] = 65, ["Silver Vein"] = 75,
-	["Ooze Covered Silver Vein"] = 75, ["Lesser Bloodstone Deposit"] = 75, ["Iron Deposit"] = 125,
-	["Indurium Mineral Vein"] = 150, ["Gold Vein"] = 155, ["Ooze Covered Gold Vein"] = 155,
-	["Mithril Deposit"] = 175, ["Ooze Covered Mithril Deposit"] = 175, ["Truesilver Deposit"] = 230,
-	["Ooze Covered Truesilver Deposit"] = 230, ["Dark Iron Deposit"] = 230, ["Small Thorium Vein"] = 245,
-	["Ooze Covered Thorium Vein"] = 245, ["Rich Thorium Vein"] = 275, ["Ooze Covered Rich Thorium Vein"] = 275,
-	["Hakkari Thorium Vein"] = 275, ["Small Obsidian Chunk"] = 305, ["Large Obsidian Chunk"] = 305,
+	{ "Copper Vein", 1, 1731, 2055, 3763, 103713 },
+	{ "Poor Copper Vein", 1, 562111 },
+	{ "Chunk of Amber", 1, 656332 },
+	{ "Large Chunk of Amber", 1, 656333 },
+	{ "Tin Vein", 65, 1732, 2054, 3764, 103711 },
+	{ "Incendicite Mineral Vein", 65, 1610, 1667 },
+	{ "Silver Vein", 75, 1733, 105569 },
+	{ "Ooze Covered Silver Vein", 75, 73940 },
+	{ "Lesser Bloodstone Deposit", 75, 2653 },
+	{ "Iron Deposit", 125, 1735 },
+	{ "Cold Iron Deposit", 125, 439558 },
+	{ "Indurium Mineral Vein", 150, 19903 },
+	{ "Gold Vein", 155, 1734, 150080, 181109 },
+	{ "Ooze Covered Gold Vein", 155, 73941 },
+	{ "Mithril Deposit", 175, 2040, 150079, 176645 },
+	{ "Ooze Covered Mithril Deposit", 175, 123310 },
+	{ "Fool's Gold Vein", 175, 439628 },
+	{ "Truesilver Deposit", 230, 2047, 150081, 181108 },
+	{ "Ooze Covered Truesilver Deposit", 230, 123309 },
+	{ "Dark Iron Deposit", 230, 165658 },
+	{ "Small Thorium Vein", 245, 324, 150082, 176643 },
+	{ "Ooze Covered Thorium Vein", 245, 123848 },
+	{ "Greater Moonstone Formation", 245, 439815 },
+	{ "Starsilver Vein", 245, 439778 },
+	{ "Rich Thorium Vein", 275, 175404 },
+	{ "Ooze Covered Rich Thorium Vein", 275, 177388 },
+	{ "Hakkari Thorium Vein", 275, 180215 },
+	{ "Heavy Thorium Vein", 300, 566779 },
+	{ "Small Obsidian Chunk", 305, 181068 },
+	{ "Large Obsidian Chunk", 305, 181069 },
 }
 
 -- The game's own difficulty colours (the same ones its tooltips use).
@@ -51,21 +116,36 @@ Data.COLORS = {
 	unknown = { 0.85, 0.85, 0.85 }, -- your skill couldn't be read
 }
 
--- What the radar calls a node whose name the game keeps from addons (see GatheringScan.lua).
--- "any": both kinds of tracking are on, so it could be either.
+-- Skill points above what a node needs where each colour starts (see the top of this file).
+Data.STEPS = { orange = 0, yellow = 25, green = 50, grey = 100 }
+
+-- What a node is called when the game keeps its name from addons. "any": both kinds of
+-- tracking are on, so it could be either.
 Data.KIND_NAMES = { herb = "Herb", ore = "Ore", any = "Herb or ore" }
 
-local nodes = {} -- [name] = { name, kind, skill = skill number, profession = English name, needs = level }
-for name, needs in pairs(HERBS) do
-	nodes[name] = { name = name, kind = "herb", skill = HERBALISM, profession = "Herbalism", needs = needs }
+local byName = {}   -- [name] = { name, kind, skill = skill number, profession = English name, needs = level }
+local byObject = {} -- [object number] = the same table
+
+local function AddAll(list, kind, skill, profession)
+	for _, entry in ipairs(list) do
+		local node = { name = entry[1], kind = kind, skill = skill, profession = profession, needs = entry[2] }
+		byName[node.name] = node
+		for i = 3, #entry do
+			byObject[entry[i]] = node
+		end
+	end
 end
-for name, needs in pairs(ORES) do
-	nodes[name] = { name = name, kind = "ore", skill = MINING, profession = "Mining", needs = needs }
+AddAll(HERBS, "herb", HERBALISM, "Herbalism")
+AddAll(ORES, "ore", MINING, "Mining")
+
+-- The node with this name, or nil if it isn't a herb or ore.
+function Data.Find(name)
+	return byName[name]
 end
 
--- The node with this minimap name, or nil if it isn't a herb or ore.
-function Data.Find(name)
-	return nodes[name]
+-- The node with this object number (from the game's "GameObject-..." identity), or nil.
+function Data.FindByObject(id)
+	return byObject[id]
 end
 
 -- Which gathering tracking is on: two booleans, Find Herbs and Find Minerals.
@@ -94,6 +174,15 @@ function Data.GetTrackedKinds()
 		end
 	end
 	return herb, ore
+end
+
+-- "herb", "ore" or "any" for what the tracking that is on can show, or nil if none.
+function Data.GetTrackedKind()
+	local herb, ore = Data.GetTrackedKinds()
+	if herb and ore then
+		return "any"
+	end
+	return (herb and "herb") or (ore and "ore") or nil
 end
 
 -- Your skill --------------------------------------------------------------------------
@@ -136,21 +225,25 @@ function Data.ForgetSkills()
 	wipe(skills)
 end
 
+-- The colour name for skill `rank` on a node that needs `needs`.
+function Data.DifficultyAt(rank, needs)
+	if rank < needs then
+		return "red"
+	elseif rank < needs + Data.STEPS.yellow then
+		return "orange"
+	elseif rank < needs + Data.STEPS.green then
+		return "yellow"
+	elseif rank < needs + Data.STEPS.grey then
+		return "green"
+	end
+	return "grey"
+end
+
 -- "red", "orange", "yellow", "green" or "grey", or "unknown" when your skill can't be read.
 function Data.GetDifficulty(node)
 	local rank = Data.GetSkill(node.skill)
 	if not rank then
 		return "unknown"
 	end
-	local needs = node.needs
-	if rank < needs then
-		return "red"
-	elseif rank < needs + 25 then
-		return "orange"
-	elseif rank < needs + 50 then
-		return "yellow"
-	elseif rank < needs + 100 then
-		return "green"
-	end
-	return "grey"
+	return Data.DifficultyAt(rank, node.needs)
 end

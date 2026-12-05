@@ -26,6 +26,7 @@ ns.defaults = {
 	mapDetail = true,      -- draw the map from the game's minimap pictures
 	mapZoomSteps = 0,      -- mouse-wheel steps from the minimap's own scale (0 = same scale)
 	mapLocked = false,     -- true = the window can't be moved or resized
+	mapFollow = true,      -- false = the map window stays where you leave it instead of on you
 	mapFade = {
 		moving = false,      -- fade the window while you move
 		combat = false,      -- and while you fight
@@ -50,7 +51,9 @@ ns.defaults = {
 		scale = 100,               -- radar size in percent (100 to 200)
 		terrainTransparency = 50,  -- percent: 0 = solid ground, 100 = no ground
 		-- restoreRotate = "0" or "1" is kept only while the radar has switched "Rotate Minimap"
-		-- on, so it can be put back at the next login if the game closed meanwhile
+		-- on, so it can be put back at the next login if the game closed meanwhile.
+		-- restoreMarkers = { filters = { [filter number] = true }, questPOI = "1" } likewise
+		-- while it has switched quest and town markers off (GatheringMarkers.lua).
 	},
 	minimapButton = {
 		angle = 225,         -- degrees around the minimap (0 = right, 90 = top)
@@ -65,6 +68,7 @@ ns.defaults = {
 		scale = 100,           -- percent
 		sound = "NONE",        -- SOUNDKIT key, or "NONE"
 		volume = 80,           -- percent
+		partySync = true,      -- share buffs with group members who also use this addon (BuffParty.lua)
 		-- position = { x = n, y = n } is created when the reminder is moved
 	},
 }

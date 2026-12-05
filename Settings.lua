@@ -115,6 +115,7 @@ function Module:OnPostInitialize()
 	--   /alphautils gather  turn Gathering Assist on or off (like left-clicking the minimap button)
 	--   /alphautils gather check  print what the minimap has told Gathering Assist (for finding problems)
 	--   /alphautils buffs   open the tracked-buffs list
+	--   /alphautils party   print which group members use this addon and what they shared
 	--   /alphautils sounds  open the custom sounds page
 	--   /alphautils move    unlock/lock the buff reminder so it can be dragged
 	SLASH_ALPHAUTILSV21 = "/alphautils"
@@ -126,6 +127,8 @@ function Module:OnPostInitialize()
 			ns.BuffReminder:ToggleMoveMode()
 		elseif command == "buffs" then
 			ns.BuffReminderSettings:OpenTrackedBuffs()
+		elseif command == "party" then
+			ns.BuffParty:PrintCheck()
 		elseif command == "sounds" then
 			ns.CustomSounds:OpenPage()
 		elseif command == "places" then

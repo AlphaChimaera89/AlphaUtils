@@ -80,7 +80,9 @@ local function BuildOptionsPage(parent, db)
 
 	AddHeader(layout, "Reminder")
 	AddCheckbox(category, db, "enabled", "AlphaUtilsV2_BR_Enabled", "Enable buff reminders",
-		"Show a small on-screen list of tracked buffs that are missing. Choose which buffs to track on the Tracked Buffs page.")
+		"Show a small on-screen list of tracked buffs that are missing. Choose which buffs to track on the Tracked Buffs page.\n\n"
+		.. "Outside combat you can click a buff on the list: buffs you can cast are cast on you, Well-Rested uses your Cozy Sleeping Bag, and Well Fed lets you pick a food to eat. "
+		.. "For a buff someone else must cast, clicking asks for it: \"Can I get x buff please?\" in group chat, or a silent nudge if they use AlphaUtils V2 too.")
 	AddButton(layout, "Tracked buffs", "Choose buffs", function()
 		Module:OpenTrackedBuffs()
 	end, "Pick the buffs you want to be reminded about. Nothing is tracked until you choose.")
@@ -102,6 +104,12 @@ local function BuildOptionsPage(parent, db)
 		"Hide the reminder while you are in combat. Anything still missing shows again when combat ends.")
 	AddCheckbox(category, db, "hideWhenResting", "AlphaUtilsV2_BR_HideWhenResting", "Hide while resting",
 		"Hide the reminder in inns and cities.")
+
+	AddHeader(layout, "Party buffs")
+	AddCheckbox(category, db, "partySync", "AlphaUtilsV2_BR_PartySync", "Share buffs with your group",
+		"Group members who also use AlphaUtils V2 tell each other, with hidden addon messages, which tracked buffs they are missing and which buffs they can cast.\n\n"
+		.. "A \"Party buffs\" list then opens to the right of the reminder with each buff someone needs from you. Click a line to cast that buff on them.\n\n"
+		.. "Clicking one of your own missing buffs makes the line flash on the screen of whoever can cast it. Nothing is said in chat. Messages are only sent when something changes.")
 
 	AddHeader(layout, "Appearance")
 	AddCheckbox(category, db, "showIcons", "AlphaUtilsV2_BR_ShowIcons", "Show buff icons",

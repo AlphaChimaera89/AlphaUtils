@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: AlphaUtils V2
 ## Notes: A movable, resizable map window for the minimap, a gathering radar with the shortest route, points of interest, a direction arrow and a buff reminder.
-## Version: 2.3.1
+## Version: 2.4.0
 ## SavedVariablesPerCharacter: AlphaUtilsV2DB
 ## SavedVariables: AlphaUtilsV2SharedDB
 
@@ -22,12 +22,16 @@ PointsOfInterest.lua
 DirectionArrow.lua
 GatheringData.lua
 GatheringRoute.lua
-GatheringScan.lua
+GatheringNodes.lua
+GatheringMarkers.lua
 GatheringRadar.lua
+GatheringTooltip.lua
 MinimapButton.lua
 Settings.lua
 PointsOfInterestSettings.lua
 BuffData.lua
+BuffFood.lua
+BuffParty.lua
 BuffReminder.lua
 BuffReminderSettings.lua
 CustomSounds.lua

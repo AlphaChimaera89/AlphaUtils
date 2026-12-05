@@ -56,6 +56,9 @@ function World.GetBox(mapID)
 	return box
 end
 
+-- The game's number for a zone map (maps above it have smaller numbers, maps inside it bigger).
+World.ZONE_TYPE = UIMAP_ZONE
+
 -- The world place of a point on a map (0 to 1 across and down).
 function World.MapToWorld(mapID, fractionX, fractionY)
 	local box = World.GetBox(mapID)
@@ -63,6 +66,19 @@ function World.MapToWorld(mapID, fractionX, fractionY)
 		return nil
 	end
 	return box.id, box.north - fractionY * box.spanX, box.west - fractionX * box.spanY
+end
+
+-- Where a world place is on a map (0 to 1 across and down), or nil if it isn't on that map.
+function World.WorldToMap(mapID, world, x, y)
+	local box = mapID and World.GetBox(mapID)
+	if not box or box.id ~= world then
+		return nil
+	end
+	local fractionX, fractionY = (box.west - y) / box.spanY, (box.north - x) / box.spanX
+	if fractionX < 0 or fractionX > 1 or fractionY < 0 or fractionY > 1 then
+		return nil
+	end
+	return fractionX, fractionY
 end
 
 -- The top map to measure positions on, for any map the player can be on.

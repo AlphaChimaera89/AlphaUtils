@@ -31,6 +31,8 @@
 --     The game can say WHAT is under the mouse but not WHERE it is, so the place is
 --     worked out from where the mouse is. A single click waits a moment first, in case
 --     it turns out to be half of a double-click.
+--   * While the radar has the minimap, every click goes to the radar instead (it only takes
+--     clicks while Alt is held: Alt-click takes a node off the gathering route).
 
 local _, ns = ...
 
@@ -520,6 +522,12 @@ local function IsMouseOverMap(frame)
 end
 
 local function OnMinimapMouseUp(self, button, ...)
+	if ns.GatheringRadar:IsActive() then
+		-- The radar has the minimap. It only takes clicks while Alt is held (Alt-click takes a
+		-- node off the route); nothing pings and nothing opens.
+		ns.GatheringRadar:OnMinimapClick(button)
+		return
+	end
 	if button ~= "LeftButton" then
 		-- Right-click and every other button: exactly as without this addon.
 		if originalOnMouseUp then
@@ -543,13 +551,15 @@ local function OnMinimapMouseUp(self, button, ...)
 end
 
 local function OnMinimapMouseDown(_, button)
-	if button == "LeftButton" and ns.LiveIcons:IsEmbedded() then
+	if button == "LeftButton" and ns.LiveIcons:IsEmbedded() and not ns.GatheringRadar:IsActive() then
 		ns.MapWindow:BeginDrag()
 	end
 end
 
 local function OnMinimapMouseWheel(self, delta, ...)
-	if ns.LiveIcons:IsEmbedded() then
+	if ns.GatheringRadar:IsActive() then
+		return -- the radar leaves the wheel to the camera (and turns the minimap's wheel off)
+	elseif ns.LiveIcons:IsEmbedded() then
 		ns.MapWindow:OnWheel(delta)
 	elseif originalOnMouseWheel then
 		return originalOnMouseWheel(self, delta, ...)

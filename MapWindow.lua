@@ -7,9 +7,15 @@
 --   * Both are remembered. The padlock locks both.
 --   * View:  drag inside to look around (it comes back to you when you move), mouse wheel
 --            to zoom. Double-click again to get the normal minimap back.
+--   * Follow: the button with the centre mark, next to the padlock. On (the default), the map
+--            stays centred on you. Off (the mark has a red "no" sign), the map stays where you
+--            leave it: it doesn't move as you walk or come back after a drag. Remembered.
 --
--- The name of the zone you are in shows at the top. The window can fade while you move or fight
--- (off unless you turn it on), but never while the mouse is on it.
+-- The name of the zone you are in shows at the top. Below the window, next to the game's own
+-- coordinates (when they are turned on), are the coordinates of the spot under the mouse, the
+-- same numbers the world map uses; with the zone's name when it isn't the zone you are in.
+-- The window can fade while you move or fight (off unless you turn it on), but never while the
+-- mouse is on it.
 --
 -- The ground is drawn by MapGround.lua where that is possible. The minimap's live icons come
 -- from the real minimap, which LiveIcons.lua places inside the window. Where no ground can
@@ -37,7 +43,8 @@ local DEFAULT_WIDTH, DEFAULT_HEIGHT = 2, 1.5 -- times the minimap's size, until 
 local MIN_SIZE = 150             -- pixels: the smallest the window can be, each way
 local SCALE_LABEL_SECONDS = 1.5
 local FADE_SPEED = 4             -- how fast the window fades: 4 = fully in a quarter of a second
-local ZONE_NAME_MARGIN = 36      -- pixels kept free on both sides of the zone's name (the padlock)
+local ZONE_NAME_MARGIN = 62      -- pixels kept free on both sides of the zone's name (the buttons)
+local CURSOR_GAP = 16            -- pixels between the game's coordinates and the mouse's
 
 -- Frame levels above the drawing area. LiveIcons.lua puts the minimap at 10, and other
 -- addons' map pins sit a little above the minimap.
@@ -53,9 +60,9 @@ local RESIZE_TEXTURE = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up"
 local DOT_TEXTURE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 local CORPSE_TEXTURE = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8"
 
-local container, viewport, ownIcons, pinLayer, lockButton, resizeMark
+local container, viewport, ownIcons, pinLayer, lockButton, followButton, resizeMark
 local grips = {}
-local arrow, corpse, scaleLabel, zoneLabel, zoneShade
+local arrow, corpse, scaleLabel, zoneLabel, zoneShade, cursorLabel
 local dots = {}
 
 local wanted = false             -- should the window be open?
@@ -78,6 +85,12 @@ local panEast, panNorth = 0, 0   -- how far the view was dragged away from you, 
 local panFromX, panFromY         -- where you stood when you did
 local returning = false          -- the view is sliding back to you
 local drag                       -- the mouse button is down in the view
+local anchorX, anchorY           -- with "follow" off: the spot the view stays on (continent map)
+
+-- True if the map stays centred on you (the follow button is on).
+local function IsFollowing()
+	return ns.db.mapFollow ~= false
+end
 
 local function CanChange()
 	if not InCombatLockdown() then
@@ -227,11 +240,13 @@ end
 local function ResetPan()
 	panEast, panNorth, returning, drag = 0, 0, false, nil
 	panFromX, panFromY = nil, nil
+	anchorX, anchorY = nil, nil -- with "follow" off, the view stays on where you are next
 end
 
--- Slide the view back to the player once they walk away from where they dragged it.
+-- Slide the view back to the player once they walk away from where they dragged it. Not with
+-- "follow" off: then the view stays where it was left.
 local function UpdatePan()
-	if drag or (panEast == 0 and panNorth == 0) then
+	if drag or (panEast == 0 and panNorth == 0) or not IsFollowing() then
 		return
 	end
 	if not returning then
@@ -280,8 +295,15 @@ end
 
 local function DrawMap()
 	UpdatePan()
-	centerX = math.max(0, math.min(1, playerX + panEast / continent.width))
-	centerY = math.max(0, math.min(1, playerY - panNorth / continent.height))
+	local baseX, baseY = playerX, playerY
+	if not IsFollowing() then
+		if not anchorX then
+			anchorX, anchorY = playerX, playerY
+		end
+		baseX, baseY = anchorX, anchorY
+	end
+	centerX = math.max(0, math.min(1, baseX + panEast / continent.width))
+	centerY = math.max(0, math.min(1, baseY - panNorth / continent.height))
 	local halfWidth, halfHeight = HalfSize()
 	ns.MapGround:Draw(centerX, centerY, scale, halfWidth, halfHeight)
 
@@ -425,7 +447,11 @@ local function RefreshLocation()
 	local rootID, zoneID, drawable = ns.World.GetPlayerRoot()
 	local canDraw = false
 	if rootID and drawable and not IsIndoors() then
+		local before = continent and continent.id
 		continent = ns.MapGround:SetLocation(rootID, zoneID)
+		if continent and before and continent.id ~= before then
+			ResetPan() -- a different map: a dragged or held view means nothing on it
+		end
 		canDraw = continent ~= nil and ReadPlayer()
 	end
 	SetMode(canDraw and "map" or "live")
@@ -531,6 +557,90 @@ function Module:MouseToWorld()
 	return world, x + up / filled, y - right / filled
 end
 
+-- The mouse's coordinates --------------------------------------------------------------------
+
+-- The zone map under the mouse: on a drawn map the zone at that spot of the continent, anywhere
+-- else the map you are on. Nil over the sea or where the game hides your position.
+local function ZoneUnderMouse()
+	if mode == "map" then
+		local middleX, middleY = viewport:GetCenter()
+		local mouseX, mouseY = MouseInUnits()
+		local fx = centerX + (mouseX - middleX) / (continent.width * scale)
+		local fy = centerY - (mouseY - middleY) / (continent.height * scale)
+		if fx < 0 or fx > 1 or fy < 0 or fy > 1 then
+			return nil
+		end
+		local info = C_Map.GetMapInfoAtPosition(continent.id, fx, fy)
+		-- Small maps (a cave, a building) count as the zone they are in, as on the world map.
+		local guard = 0
+		while info and info.mapType and info.mapType > ns.World.ZONE_TYPE and info.parentMapID and guard < 6 do
+			info = C_Map.GetMapInfo(info.parentMapID)
+			guard = guard + 1
+		end
+		if not info or info.mapID == continent.id or (info.mapType and info.mapType < ns.World.ZONE_TYPE) then
+			return nil
+		end
+		return info.mapID, info.name
+	end
+	local mapID = C_Map.GetBestMapForUnit("player")
+	if not mapID or ns.IsSecret(mapID) then
+		return nil
+	end
+	local info = C_Map.GetMapInfo(mapID)
+	return mapID, info and info.name
+end
+
+-- "Cursor: 45.2, 61.8" for the spot under the mouse, or nil.
+function Module:GetCursorText()
+	if not (isShowing and viewport:IsMouseOver()) then
+		return nil
+	end
+	local world, x, y = self:MouseToWorld()
+	if not world then
+		return nil
+	end
+	local zoneID, zoneName = ZoneUnderMouse()
+	local fx, fy = ns.World.WorldToMap(zoneID, world, x, y)
+	if not fx then
+		return nil
+	end
+	-- The zone's name too when it isn't where you are (a hidden map number counts as elsewhere).
+	local _, playerZone = ns.World.GetPlayerRoot()
+	local here = C_Map.GetBestMapForUnit("player")
+	local name = ""
+	if zoneName and zoneID ~= playerZone and (ns.IsSecret(here) or zoneID ~= here) then
+		name = zoneName .. " "
+	end
+	return string.format("Cursor: %s%.1f, %.1f", name, fx * 100, fy * 100)
+end
+
+-- The game's own coordinates text (LiveIcons.lua hangs it below the window), or nil.
+local function GamesCoordinates()
+	local holder = MinimapCluster and MinimapCluster.MinimapContainer
+	local coordinates = holder and holder.PlayerCoords
+	if coordinates and not coordinates:IsForbidden() and coordinates:IsShown() then
+		return coordinates
+	end
+	return nil
+end
+
+local function UpdateCursorLabel()
+	local text = Module:GetCursorText()
+	if not text then
+		cursorLabel:Hide()
+		return
+	end
+	cursorLabel:ClearAllPoints()
+	local coordinates = GamesCoordinates()
+	if coordinates then
+		cursorLabel:SetPoint("LEFT", coordinates, "RIGHT", CURSOR_GAP, 0)
+	else
+		cursorLabel:SetPoint("BOTTOM", container, "BOTTOM", 0, -24)
+	end
+	cursorLabel:SetText(text)
+	cursorLabel:Show()
+end
+
 -- Fading ---------------------------------------------------------------------------------
 
 local shownAlpha = 1
@@ -596,6 +706,7 @@ local function FinishClose()
 	ns.QuestIcons:SetMinimapIconsParked(false)
 	ns.MapGround:Hide()
 	HideOwnIcons()
+	cursorLabel:Hide()
 	container:Hide()
 	isShowing, isOpen, mode, baseScale, home = false, false, nil, nil, nil
 	ResetPan()
@@ -854,6 +965,82 @@ local function CreateLockButton()
 	end)
 end
 
+-- Following you ------------------------------------------------------------------------------
+
+local function ShowFollowTooltip(self)
+	GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+	if IsFollowing() then
+		GameTooltip:AddLine("Following you")
+		GameTooltip:AddLine("The map stays centred on you. Click to stop: it then stays where you leave it.", 1, 1, 1, true)
+	else
+		GameTooltip:AddLine("Not following you")
+		GameTooltip:AddLine("The map stays where you leave it; drag it to look around. Click to centre it on you again.", 1, 1, 1, true)
+	end
+	GameTooltip:AddLine("In caves and dungeons the map always shows where you are.", 0.7, 0.7, 0.7, true)
+	GameTooltip:Show()
+end
+
+local function UpdateFollowButton()
+	followButton.icon:SetTexture(TEXTURES .. (IsFollowing() and "FollowOn" or "FollowOff"))
+	if GameTooltip:IsOwned(followButton) then
+		ShowFollowTooltip(followButton)
+	end
+end
+
+-- Turn "follow" on or off. On: the view slides back to you. Off: it stays where it is now.
+function Module:SetFollowing(on)
+	on = on and true or false
+	if IsFollowing() == on then
+		return
+	end
+	local drawn = isShowing and mode == "map" and continent and centerX
+	if drawn and on then
+		panEast = (centerX - playerX) * continent.width
+		panNorth = (playerY - centerY) * continent.height
+		returning, drag = true, nil
+	elseif drawn then
+		anchorX, anchorY = centerX, centerY
+		panEast, panNorth, returning = 0, 0, false
+	else
+		ResetPan()
+	end
+	if on then
+		anchorX, anchorY = nil, nil
+	end
+	ns.db.mapFollow = on
+	UpdateFollowButton()
+	if drawn then
+		DrawMap()
+		DrawDots()
+	end
+end
+
+function Module:IsFollowing()
+	return IsFollowing()
+end
+
+local function CreateFollowButton()
+	followButton = CreateFrame("Button", nil, container)
+	followButton:SetSize(22, 22)
+	followButton:SetPoint("TOPRIGHT", container, "TOPRIGHT", -34, -8)
+	followButton:SetFrameLevel(viewport:GetFrameLevel() + LEVEL_LOCK)
+	followButton:SetAlpha(0.7)
+	followButton.icon = followButton:CreateTexture(nil, "ARTWORK")
+	followButton.icon:SetAllPoints()
+	followButton:SetScript("OnClick", function()
+		Module:SetFollowing(not IsFollowing())
+	end)
+	followButton:SetScript("OnEnter", function(self)
+		self:SetAlpha(1)
+		ShowFollowTooltip(self)
+	end)
+	followButton:SetScript("OnLeave", function(self)
+		self:SetAlpha(0.7)
+		GameTooltip:Hide()
+	end)
+	UpdateFollowButton()
+end
+
 -- Frames ---------------------------------------------------------------------------------------
 
 local drawTimer, dotsTimer, checkTimer = 0, 0, 0
@@ -878,6 +1065,7 @@ local function OnUpdate(_, elapsed)
 	if drawTimer >= DRAW_INTERVAL then
 		drawTimer = 0
 		Draw()
+		UpdateCursorLabel()
 	end
 	if dotsTimer >= DOTS_INTERVAL then
 		dotsTimer = 0
@@ -974,6 +1162,9 @@ local function CreateFrames()
 	resizeMark:SetPoint("BOTTOMRIGHT", viewport, "BOTTOMRIGHT", -5, 5)
 	CreateLockButton()
 	UpdateLock()
+	CreateFollowButton()
+	cursorLabel = container:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	cursorLabel:Hide()
 
 	container:SetScript("OnUpdate", OnUpdate)
 end

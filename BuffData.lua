@@ -32,6 +32,17 @@
 --              must be in your subgroup.
 --   (none)   - always tracked: food, flasks, the sleeping bag, weapon enchants and
 --              world buffs.
+--
+-- Clicking a buff on the reminder (BuffReminder.lua):
+--   cast     - spells to try, best first, when you click a buff you can cast yourself
+--              (default: the spells list in order). The first one you know is cast by name,
+--              so the game uses its highest rank.
+--   item     - clicking uses this item (the Cozy Sleeping Bag for Well-Rested).
+--   food     - clicking opens the food picker (BuffFood.lua).
+--   code     - a short, fixed code for buffs other players can give, used in the hidden
+--              messages between group members who have this addon (BuffParty.lua). Never
+--              change an existing code: older copies of the addon would stop understanding it.
+--   chatName - the buff's name in "Can I get x buff please?" (default: its spell name).
 
 local _, ns = ...
 
@@ -51,7 +62,7 @@ ns.BuffCatalog = {
 	{ key = "hunter_aspect", group = "class", classes = { HUNTER = true }, known = true, label = "Aspect (any)",
 		spells = { 13165, 13163, 5118, 13159, 20043, 13161 } },
 	{ key = "mage_armor", group = "class", classes = { MAGE = true }, known = true, label = "Frost / Ice / Mage Armor",
-		spells = { 168, 7302, 6117 } },
+		spells = { 168, 7302, 6117 }, cast = { 6117, 7302, 168 } },
 	{ key = "righteous_fury", group = "class", classes = { PALADIN = true }, known = true, spells = { 25780 } },
 	{ key = "inner_fire", group = "class", classes = { PRIEST = true }, known = true, spells = { 588 } },
 	{ key = "shadowform", group = "class", classes = { PRIEST = true }, known = true, spells = { 15473 } },
@@ -60,24 +71,25 @@ ns.BuffCatalog = {
 		spells = { 706, 687 } },
 
 	-- Party and raid buffs (cast by you or by others) ----------------------------
-	{ key = "arcane_intellect", group = "party", castBy = { MAGE = 1 }, spells = { 1459, 23028 } },
-	{ key = "fortitude", group = "party", castBy = { PRIEST = 1 }, spells = { 1243, 21562 } },
-	{ key = "mark_of_the_wild", group = "party", castBy = { DRUID = 1 }, spells = { 1126, 21849 } },
-	{ key = "divine_spirit", group = "party", castBy = { PRIEST = 30 }, spells = { 14752, 27681 } },
-	{ key = "shadow_protection", group = "party", castBy = { PRIEST = 30 }, spells = { 976, 27683 } },
-	{ key = "thorns", group = "party", castBy = { DRUID = 6 }, spells = { 467 } },
-	{ key = "battle_shout", group = "party", castBy = { WARRIOR = 1 }, subgroup = true, spells = { 6673 } },
-	{ key = "trueshot_aura", group = "party", castBy = { HUNTER = 40 }, subgroup = true, spells = { 19506 } },
+	-- The single-target spell is listed first, so clicking casts that one.
+	{ key = "arcane_intellect", group = "party", code = "ai", castBy = { MAGE = 1 }, spells = { 1459, 23028 } },
+	{ key = "fortitude", group = "party", code = "pf", castBy = { PRIEST = 1 }, spells = { 1243, 21562 } },
+	{ key = "mark_of_the_wild", group = "party", code = "mw", castBy = { DRUID = 1 }, spells = { 1126, 21849 } },
+	{ key = "divine_spirit", group = "party", code = "ds", castBy = { PRIEST = 30 }, spells = { 14752, 27681 } },
+	{ key = "shadow_protection", group = "party", code = "sp", castBy = { PRIEST = 30 }, spells = { 976, 27683 } },
+	{ key = "thorns", group = "party", code = "th", castBy = { DRUID = 6 }, spells = { 467 } },
+	{ key = "battle_shout", group = "party", code = "bs", castBy = { WARRIOR = 1 }, subgroup = true, spells = { 6673 } },
+	{ key = "trueshot_aura", group = "party", code = "ta", castBy = { HUNTER = 40 }, subgroup = true, spells = { 19506 } },
 
 	-- Paladin blessings (the Greater version always counts too) -------------------
-	{ key = "blessing_of_might", group = "paladin", castBy = { PALADIN = 4 }, spells = { 19740, 25782 } },
-	{ key = "blessing_of_wisdom", group = "paladin", castBy = { PALADIN = 14 }, spells = { 19742, 25894 } },
-	{ key = "blessing_of_kings", group = "paladin", castBy = { PALADIN = 20 }, spells = { 20217, 25898 } },
-	{ key = "blessing_of_salvation", group = "paladin", castBy = { PALADIN = 26 }, spells = { 1038, 25895 } },
-	{ key = "blessing_of_light", group = "paladin", castBy = { PALADIN = 40 }, spells = { 19977, 25890 } },
-	{ key = "blessing_of_sanctuary", group = "paladin", castBy = { PALADIN = 30 }, spells = { 20911, 25899 } },
-	{ key = "paladin_aura", group = "paladin", castBy = { PALADIN = 1 }, subgroup = true, label = "Paladin aura (any)",
-		spells = { 465, 7294, 19746, 19876, 19888, 19891, 20218 } },
+	{ key = "blessing_of_might", group = "paladin", code = "bm", castBy = { PALADIN = 4 }, spells = { 19740, 25782 } },
+	{ key = "blessing_of_wisdom", group = "paladin", code = "bw", castBy = { PALADIN = 14 }, spells = { 19742, 25894 } },
+	{ key = "blessing_of_kings", group = "paladin", code = "bk", castBy = { PALADIN = 20 }, spells = { 20217, 25898 } },
+	{ key = "blessing_of_salvation", group = "paladin", code = "bv", castBy = { PALADIN = 26 }, spells = { 1038, 25895 } },
+	{ key = "blessing_of_light", group = "paladin", code = "bl", castBy = { PALADIN = 40 }, spells = { 19977, 25890 } },
+	{ key = "blessing_of_sanctuary", group = "paladin", code = "bc", castBy = { PALADIN = 30 }, spells = { 20911, 25899 } },
+	{ key = "paladin_aura", group = "paladin", code = "pa", castBy = { PALADIN = 1 }, subgroup = true, label = "Paladin aura (any)",
+		chatName = "a paladin aura", spells = { 465, 7294, 19746, 19876, 19888, 19891, 20218 } },
 
 	-- Weapon enhancements --------------------------------------------------------
 	{ key = "weapon_main", group = "weapon", kind = "weapon", slot = "MAIN", label = "Main-hand enchant",
@@ -97,11 +109,11 @@ ns.BuffCatalog = {
 		known = true, spell = 8033, enchantIDs = { 2, 12, 524, 1667, 1668 } },
 
 	-- Food, flasks and experience ------------------------------------------------
-	{ key = "well_fed", group = "consumable", spells = { 19705 },
-		note = "Any food buff called Well Fed." },
+	{ key = "well_fed", group = "consumable", spells = { 19705 }, food = true,
+		note = "Any food buff called Well Fed. Click it on the reminder to pick a food from your bags." },
 	{ key = "flask", group = "consumable", label = "Flask (any)", spells = { 17626, 17627, 17628, 17629 } },
-	{ key = "well_rested", group = "consumable", spells = { 429959 }, exactId = true,
-		note = "The +1% experience buff (up to 3 stacks) from the Cozy Sleeping Bag." },
+	{ key = "well_rested", group = "consumable", spells = { 429959 }, exactId = true, item = 211527,
+		note = "The +1% experience buff (up to 3 stacks) from the Cozy Sleeping Bag. Click it on the reminder to use the bag, then click the ground to place it." },
 
 	-- World buffs ----------------------------------------------------------------
 	{ key = "rallying_cry", group = "world", spells = { 22888 } },

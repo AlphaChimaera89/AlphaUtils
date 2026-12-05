@@ -12,10 +12,29 @@
 --     something changes on its own (a buff entering the warning window, or a weapon
 --     enchant running out). It ticks once a second only while a countdown is visible.
 --
+--
+-- Clicking a buff on the list (outside combat only):
+--   * a buff you can cast           - casts it on yourself (weapon imbues: on your weapon)
+--   * Well-Rested                   - uses the Cozy Sleeping Bag; then click the ground
+--   * Well Fed                      - opens the food picker (BuffFood.lua)
+--   * a buff someone else must cast - a group member with this addon who can cast it gets a
+--                                     "nudge" (BuffParty.lua); otherwise, if someone without
+--                                     the addon could cast it, you ask in group chat:
+--                                     "Can I get x buff please?" (at most once a minute)
+-- Each line is its own button made from the game's InsecureActionButtonTemplate
+-- (Blizzard_FrameXML SecureTemplates.xml). It casts only when you click it, and the template
+-- itself does nothing in combat. It is not a protected frame, so the list can still change,
+-- move and hide during combat. Only lines that do something take the mouse, and none do in
+-- combat, so the rest of the list never blocks clicks on the world.
+--
+-- "Party buffs" (to the right of your own list): the buffs group members with this addon need
+-- from you, one line per person and buff, e.g. "Arcane Intellect - Sam". Click to cast it on them.
+--
 -- APIs used (all present in the Forever 1.60.1 UI source):
 --   C_UnitAuras.GetAuraDataByIndex, C_Item.GetWeaponEnchantInfo + Enum.WeaponSlot,
 --   C_Spell.GetSpellName / GetSpellTexture, PlaySound(id, channel, ..., volume),
---   EventRegistry "EditMode.Enter" / "EditMode.Exit" for moving the reminder.
+--   EventRegistry "EditMode.Enter" / "EditMode.Exit" for moving the reminder,
+--   C_Item.GetItemCount / GetItemNameByID, PlayerHasToy.
 
 local _, ns = ...
 
@@ -25,7 +44,13 @@ ns.BuffReminder = Module
 local DEFAULT_LEFT_OFFSET = -100     -- default: left edge 100 px left of screen centre
 local DEFAULT_TOP_OFFSET = 180       -- default: top edge 180 px above screen centre
 local PADDING_LEFT = 12              -- text inset from the left edge of the reminder
+local PADDING_TOP = 7
 local FADE_WIDTH = 40                -- background fades out over this width on the right
+local ROW_HEIGHT = 16                -- one buff per line
+local HEADER_GAP = 5                 -- between a heading and its first line
+local COLUMN_GAP = 24                -- between your own list and "Party buffs"
+local NUDGE_SOUND = "MAP_PING"       -- soft sound when someone nudges you (SOUNDKIT key)
+local NUDGE_SOUND_GAP = 2            -- seconds between nudge sounds
 local SOUND_COOLDOWN = 3             -- seconds between alert sounds
 local PREVIEW_COOLDOWN = 0.3         -- seconds between previews while dragging sliders
 local ICON_FORMAT = "|T%s:0:0:0:0:64:64:5:59:5:59|t "
@@ -60,6 +85,7 @@ local GetItemInfoInstant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfo
 
 local entries = {}     -- in catalog order
 local entryByKey = {}
+local entryByCode = {} -- [party code] = entry (BuffData.lua "code")
 local catalogResolved = false
 local playerClass
 
@@ -84,6 +110,8 @@ local function ResolveCatalog()
 				key = def.key, group = def.group, kind = def.kind or "aura",
 				label = def.label, icon = def.icon, note = def.note,
 				known = def.known, castBy = def.castBy, subgroup = def.subgroup, spellID = def.spell,
+				item = def.item, food = def.food, code = def.code,
+				castOrder = def.cast or def.spells or (def.spell and { def.spell }) or {},
 			}
 			if entry.kind == "aura" then
 				entry.ids, entry.names, entry.displayNames = {}, {}, {}
@@ -113,8 +141,12 @@ local function ResolveCatalog()
 				entry.available = entry.label ~= nil
 			end
 			if entry.available then
+				entry.chatName = def.chatName or (entry.displayNames and entry.displayNames[1]) or entry.label
 				entries[#entries + 1] = entry
 				entryByKey[entry.key] = entry
+				if entry.code then
+					entryByCode[entry.code] = entry
+				end
 			end
 		end
 	end
@@ -170,9 +202,12 @@ local function KnowsSpell(spellID)
 	return true
 end
 
+local castCache = {}      -- [entry key] = spell name to cast, or false
+
 local function KnowsEntrySpell(entry)
 	if knownDirty then
 		wipe(knownCache)
+		wipe(castCache)
 		knownDirty = false
 	end
 	local known = knownCache[entry.key]
@@ -191,6 +226,32 @@ local function KnowsEntrySpell(entry)
 		knownCache[entry.key] = known and true or false
 	end
 	return known
+end
+
+-- The spell to cast when you click this buff, if it is yours to cast: the first spell in its
+-- cast order that you know, by name, so the game picks your highest rank. Nil otherwise.
+local function SelfCastSpell(entry)
+	if not (entry.known or (entry.castBy and entry.castBy[playerClass])) then
+		return nil
+	end
+	if not KnowsEntrySpell(entry) then -- also clears the cache when your spells changed
+		return nil
+	end
+	local spell = castCache[entry.key]
+	if spell == nil then
+		spell = false
+		for _, spellID in ipairs(entry.castOrder) do
+			if KnowsSpell(spellID) then
+				local name = GetSpellName(spellID)
+				if name and not ns.IsSecret(name) then
+					spell = name
+					break
+				end
+			end
+		end
+		castCache[entry.key] = spell
+	end
+	return spell or nil
 end
 
 local function RebuildRoster()
@@ -465,8 +526,10 @@ end
 -- Display --------------------------------------------------------------------------
 
 local display, mover
-local fadeIn, fadeOut, pulse
+local ownColumn, partyColumn -- your own list, and "Party buffs" to its right
+local fadeIn, fadeOut
 local moveMode = false
+local inCombat = false
 local shownStates = {}    -- [key] = "missing" / "expiring", as last shown on screen
 local lastSoundTime, lastPreviewTime = 0, 0
 
@@ -507,13 +570,118 @@ local function CreateEdge(parent, layer, r, g, b, a, point1, x1, y1, point2, x2,
 	return tex
 end
 
+-- Gentle blinks (`times` dips) when something needs attention.
+local function CreateBlinks(region, times)
+	local group = region:CreateAnimationGroup()
+	for i = 1, times * 2 do
+		local blink = group:CreateAnimation("Alpha")
+		blink:SetOrder(i)
+		blink:SetDuration(0.18)
+		blink:SetFromAlpha(i % 2 == 1 and 1 or 0.3)
+		blink:SetToAlpha(i % 2 == 1 and 0.3 or 1)
+	end
+	return group
+end
+
+-- A short message in the game's on-screen message area (where "Out of range" shows). Only you
+-- see it; nothing goes to chat.
+local function Notice(text)
+	if text and UIErrorsFrame then
+		UIErrorsFrame:AddMessage(text, 1, 0.82, 0)
+	end
+end
+
+local function ShowRowTooltip(row)
+	local item = row.item
+	local action = item and item.action
+	if not action then
+		return
+	end
+	GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+	GameTooltip:SetText(item.title or item.label or "", 1, 1, 1)
+	GameTooltip:AddLine(action.tip, 0.5, 0.8, 1, true)
+	if action.kind == "ask" and ns.BuffParty then
+		local wait = ns.BuffParty:GetAskWait(item.entry.key)
+		if wait > 0 then
+			GameTooltip:AddLine(string.format("You can ask again in %d seconds.", math.ceil(wait)), 1, 0.5, 0.25, true)
+		end
+	end
+	GameTooltip:Show()
+end
+
+local function HideRowTooltip(row)
+	if GameTooltip:IsOwned(row) then
+		GameTooltip:Hide()
+	end
+end
+
+-- Runs after the button's own click (which already cast the spell or used the item, if the
+-- line does that). Handles the lines that do something else.
+local function OnRowClick(row)
+	local item = row.item
+	local action = item and item.action
+	if not action or InCombatLockdown() then
+		return
+	end
+	if action.kind == "food" then
+		if ns.BuffFood then
+			ns.BuffFood:Toggle(row)
+		end
+	elseif action.kind == "nudge" then
+		local ok, why = ns.BuffParty:Nudge(action.code)
+		Notice(ok and string.format("Let %s know you need %s.", action.who, item.entry.label) or why)
+	elseif action.kind == "ask" then
+		local ok, why = ns.BuffParty:Ask(item.entry.key, item.entry.chatName)
+		if not ok then
+			Notice(why)
+		end
+	end
+end
+
+-- One line of the list. InsecureActionButtonTemplate: casts or uses what its attributes say
+-- when clicked outside combat, and does nothing in combat (see the top of this file).
+local function CreateRow(column)
+	local row = CreateFrame("Button", nil, column, "InsecureActionButtonTemplate")
+	row:SetHeight(ROW_HEIGHT)
+	row:RegisterForClicks("LeftButtonUp")
+	row:SetAttribute("useOnKeyDown", false) -- act when the mouse button comes back up
+	row:EnableMouse(false)
+
+	local glow = row:CreateTexture(nil, "HIGHLIGHT")
+	glow:SetAllPoints()
+	glow:SetColorTexture(1, 1, 1, 0.12)
+
+	row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	row.text:SetPoint("LEFT")
+	row.text:SetJustifyH("LEFT")
+	row.text:SetWordWrap(false)
+
+	row.flash = CreateBlinks(row, 3)
+	row:SetScript("OnEnter", ShowRowTooltip)
+	row:SetScript("OnLeave", HideRowTooltip)
+	row:SetScript("PostClick", OnRowClick)
+	return row
+end
+
+local function CreateColumn()
+	local column = CreateFrame("Frame", nil, display)
+	column:SetSize(1, 1)
+	column.header = column:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	column.header:SetPoint("TOPLEFT")
+	column.header:SetJustifyH("LEFT")
+	column.rows = {}
+	column.pulse = CreateBlinks(column, 2) -- two blinks when something new needs attention
+	column:Hide()
+	return column
+end
+
 local function CreateDisplay()
 	display = CreateFrame("Frame", nil, UIParent)
 	display:SetSize(160, 40)
 	display:SetFrameStrata("MEDIUM")
 	display:SetClampedToScreen(true)
 	display:SetMovable(true)
-	display:EnableMouse(false) -- never blocks clicks; only the Edit Mode overlay does
+	display:EnableMouse(false) -- the background never blocks clicks; only lines that do something take them
 	display:Hide()
 
 	-- Soft background: a short fade-in on the left, solid behind the text, and a
@@ -536,15 +704,9 @@ local function CreateDisplay()
 	solid:SetPoint("BOTTOMRIGHT", fadeRight, "BOTTOMLEFT")
 	solid:SetColorTexture(0, 0, 0, BG_ALPHA)
 
-	-- Left-aligned header and list, so every icon starts at the same x position.
-	display.header = display:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	display.header:SetPoint("TOPLEFT", PADDING_LEFT, -7)
-	display.header:SetJustifyH("LEFT")
-
-	display.text = display:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-	display.text:SetPoint("TOPLEFT", display.header, "BOTTOMLEFT", 0, -5)
-	display.text:SetJustifyH("LEFT")
-	display.text:SetSpacing(4)
+	-- Left-aligned columns, so every icon starts at the same x position.
+	ownColumn = CreateColumn()
+	partyColumn = CreateColumn()
 
 	fadeIn = display:CreateAnimationGroup()
 	local fadeInAlpha = fadeIn:CreateAnimation("Alpha")
@@ -563,16 +725,6 @@ local function CreateDisplay()
 		display:Hide()
 		display:SetAlpha(1)
 	end)
-
-	-- Two gentle blinks when something new needs attention.
-	pulse = display.text:CreateAnimationGroup()
-	for i = 1, 4 do
-		local blink = pulse:CreateAnimation("Alpha")
-		blink:SetOrder(i)
-		blink:SetDuration(0.18)
-		blink:SetFromAlpha(i % 2 == 1 and 1 or 0.3)
-		blink:SetToAlpha(i % 2 == 1 and 0.3 or 1)
-	end
 
 	ApplyScaleAndPosition()
 end
@@ -652,12 +804,6 @@ local function CreateMover()
 	mover:Hide()
 end
 
-local function ResizeDisplay()
-	local contentWidth = math.max(display.header:GetStringWidth(), display.text:GetStringWidth(), 100)
-	local height = display.header:GetStringHeight() + display.text:GetStringHeight() + 19
-	display:SetSize(PADDING_LEFT + contentWidth + FADE_WIDTH, height)
-end
-
 local function ShowDisplay(animate)
 	if fadeOut:IsPlaying() then
 		fadeOut:Stop()
@@ -688,30 +834,119 @@ local function FormatRemaining(seconds)
 	return string.format("%ds", seconds)
 end
 
-local function Render(items, header)
-	local lines = {}
-	local anyMissing = false
-	for i, item in ipairs(items) do
-		local icon = ""
-		local texture = db.showIcons and (item.icon or GetEntryIcon(item.entry))
-		if texture then
-			icon = ICON_FORMAT:format(texture)
-		end
-		if item.state == "expiring" then
-			lines[i] = string.format("%s|cffffc266%s  %s|r", icon, item.label or item.entry.label, FormatRemaining(item.remaining))
-		else
-			anyMissing = true
-			lines[i] = icon .. (item.label or item.entry.label)
-		end
+-- The text of one line: icon and name; a countdown for buffs about to expire; the person's
+-- name for party buffs.
+local function RowText(item)
+	local icon = ""
+	local texture = db.showIcons and (item.icon or (item.entry and GetEntryIcon(item.entry)))
+	if texture then
+		icon = ICON_FORMAT:format(texture)
 	end
-	display.header:SetText(header or (anyMissing and "Missing buffs" or "Buffs expiring soon"))
-	display.text:SetText(table.concat(lines, "\n"))
-	ResizeDisplay()
+	local label = item.label or item.entry.label
+	if item.state == "expiring" then
+		return string.format("%s|cffffc266%s  %s|r", icon, label, FormatRemaining(item.remaining))
+	elseif item.state == "party" then
+		return string.format("%s%s - %s", icon, label, item.name)
+	end
+	return icon .. label
+end
+
+-- What clicking the line does: the button's attributes (only "type" with a value acts), and
+-- whether it takes the mouse at all.
+local function SetRowAction(row, item, canClick)
+	local action = item.action
+	row.item = item
+	row:SetAttribute("type", action and action.type or nil)
+	row:SetAttribute("spell", action and action.spell or nil)
+	row:SetAttribute("item", action and action.item or nil)
+	row:SetAttribute("toy", action and action.toy or nil)
+	row:SetAttribute("unit", action and action.unit or nil)
+	local clickable = canClick and action ~= nil
+	row:EnableMouse(clickable)
+	if not clickable then
+		HideRowTooltip(row)
+	end
+end
+
+-- Fill a column with a heading and lines. Returns its width and height.
+local function FillColumn(column, header, items, canClick)
+	column.header:SetText(header)
+	local width = column.header:GetStringWidth()
+	local top = column.header:GetStringHeight() + HEADER_GAP
+	for i, item in ipairs(items) do
+		local row = column.rows[i]
+		if not row then
+			row = CreateRow(column)
+			column.rows[i] = row
+		end
+		row:ClearAllPoints()
+		row:SetPoint("TOPLEFT", column, "TOPLEFT", 0, -(top + (i - 1) * ROW_HEIGHT))
+		row.text:SetText(RowText(item))
+		local textWidth = row.text:GetStringWidth()
+		row:SetWidth(math.max(textWidth, 1))
+		SetRowAction(row, item, canClick)
+		row:Show()
+		width = math.max(width, textWidth)
+	end
+	for i = #items + 1, #column.rows do
+		local row = column.rows[i]
+		row.item = nil
+		row:EnableMouse(false)
+		HideRowTooltip(row)
+		row:Hide()
+	end
+	local height = top + #items * ROW_HEIGHT
+	column:SetSize(math.max(width, 1), height)
+	return width, height
+end
+
+-- Draw your own list and the party list side by side. `header` replaces your list's heading.
+local function Render(own, party, header)
+	local canClick = not moveMode and not inCombat and not InCombatLockdown()
+	local x, height = PADDING_LEFT, 0
+	if #own > 0 then
+		local anyMissing = false
+		for _, item in ipairs(own) do
+			if item.state ~= "expiring" then
+				anyMissing = true
+			end
+		end
+		local width, columnHeight = FillColumn(ownColumn,
+			header or (anyMissing and "Missing buffs" or "Buffs expiring soon"), own, canClick)
+		ownColumn:ClearAllPoints()
+		ownColumn:SetPoint("TOPLEFT", display, "TOPLEFT", x, -PADDING_TOP)
+		ownColumn:Show()
+		x = x + width
+		height = columnHeight
+	else
+		FillColumn(ownColumn, "", own, false)
+		ownColumn:Hide()
+	end
+	if #party > 0 then
+		if #own > 0 then
+			x = x + COLUMN_GAP
+		end
+		local width, columnHeight = FillColumn(partyColumn, "Party buffs", party, canClick)
+		partyColumn:ClearAllPoints()
+		partyColumn:SetPoint("TOPLEFT", display, "TOPLEFT", x, -PADDING_TOP)
+		partyColumn:Show()
+		x = x + width
+		height = math.max(height, columnHeight)
+	else
+		FillColumn(partyColumn, "", party, false)
+		partyColumn:Hide()
+	end
+	local contentWidth = math.max(x - PADDING_LEFT, 100)
+	display:SetSize(PADDING_LEFT + contentWidth + FADE_WIDTH, height + 2 * PADDING_TOP)
 end
 
 -- While moving: show what's missing, or sample lines so there is something to drag.
-local function RenderPreview(items)
-	if #items == 0 then
+local function RenderPreview(own, party)
+	local items = {}
+	for _, item in ipairs(own) do
+		items[#items + 1] = item
+	end
+	if #items == 0 and #party == 0 then
 		for _, entry in ipairs(entries) do
 			if IsTracked(entry) then
 				items[#items + 1] = { entry = entry, state = "missing" }
@@ -721,10 +956,10 @@ local function RenderPreview(items)
 			end
 		end
 	end
-	if #items == 0 then
+	if #items == 0 and #party == 0 then
 		items[1] = { label = "Example buff", icon = PREVIEW_ICON, state = "missing" }
 	end
-	Render(items, "Missing buffs")
+	Render(items, party, #items > 0 and "Missing buffs" or nil)
 	ShowDisplay(false)
 end
 
@@ -767,7 +1002,6 @@ end
 local QUIET_AFTER_LOADING = 5 -- seconds without alert sounds after login / zoning
 local HIDDEN_RECHECK = 2      -- seconds between looks while buffs are hidden outside combat
 
-local inCombat = false
 local checkTimer
 local refreshQueued, queuedSilent = false, true
 local quietUntil = 0
@@ -798,63 +1032,176 @@ local function ScheduleCheck(delay)
 	end
 end
 
-local function Evaluate(silent)
+local lastOwn = {} -- your own list as last read, kept while buffs can't be read
+
+-- Your own missing and expiring buffs (missing first) and when to look again by itself.
+-- Returns nil when buffs can't be read right now.
+local function CollectOwn()
+	if not ScanAuras() then
+		return nil
+	end
+	if TracksWeapons() then
+		ScanWeapons()
+	end
 	local missing, expiring = {}, {}
 	local nextCheck
-
-	if db.enabled and HasTracked() then
-		if not ScanAuras() then
-			-- Buffs can't be read right now: keep the current display. Leaving combat
-			-- and ADDON_RESTRICTION_STATE_CHANGED both look again. Outside combat a
-			-- timer does too, in case buffs open up later than those events.
-			if InCombatLockdown() then
-				ScheduleCheck(nil)
-			else
-				ScheduleCheck(HIDDEN_RECHECK)
-			end
-			return
-		end
-		if TracksWeapons() then
-			ScanWeapons()
-		end
-		local now, warn = GetTime(), db.expiryWarning or 0
-		for _, entry in ipairs(entries) do
-			if IsTracked(entry) and IsEntryAvailable(entry) then
-				local applies, expiration = EvaluateEntry(entry)
-				if applies then
-					if not expiration then
-						missing[#missing + 1] = { entry = entry, state = "missing" }
-					elseif expiration > 0 then
-						local remaining = expiration - now
-						if warn > 0 and remaining <= warn then
-							expiring[#expiring + 1] = { entry = entry, state = "expiring", remaining = remaining }
-							nextCheck = math.min(nextCheck or 1, 1) -- countdown tick
-						elseif warn > 0 then
-							nextCheck = math.min(nextCheck or math.huge, remaining - warn)
-						end
-						if entry.kind == "weapon" then
-							-- enchant expiry is re-checked in case no event fires for it
-							nextCheck = math.min(nextCheck or math.huge, remaining + 0.5)
-						end
+	local now, warn = GetTime(), db.expiryWarning or 0
+	for _, entry in ipairs(entries) do
+		if IsTracked(entry) and IsEntryAvailable(entry) then
+			local applies, expiration = EvaluateEntry(entry)
+			if applies then
+				if not expiration then
+					missing[#missing + 1] = { entry = entry, state = "missing" }
+				elseif expiration > 0 then
+					local remaining = expiration - now
+					if warn > 0 and remaining <= warn then
+						expiring[#expiring + 1] = { entry = entry, state = "expiring", remaining = remaining }
+						nextCheck = math.min(nextCheck or 1, 1) -- countdown tick
+					elseif warn > 0 then
+						nextCheck = math.min(nextCheck or math.huge, remaining - warn)
+					end
+					if entry.kind == "weapon" then
+						-- enchant expiry is re-checked in case no event fires for it
+						nextCheck = math.min(nextCheck or math.huge, remaining + 0.5)
 					end
 				end
 			end
 		end
 	end
-	ScheduleCheck(nextCheck)
-
-	-- Missing buffs first, then the ones about to expire.
-	local items = missing
 	for _, item in ipairs(expiring) do
-		items[#items + 1] = item
+		missing[#missing + 1] = item
+	end
+	return missing, nextCheck
+end
+
+local function PartyOn()
+	return db.enabled and db.partySync and ns.BuffParty ~= nil
+end
+
+-- Party buffs you can cast (their codes), for the group messages.
+local function GetProvides()
+	local set = {}
+	for _, entry in ipairs(entries) do
+		if entry.code and SelfCastSpell(entry) then
+			set[entry.code] = true
+		end
+	end
+	return set
+end
+
+-- Party buffs you are missing and can't cast yourself (their codes).
+local function GetMissingCodes(own)
+	local set = {}
+	for _, item in ipairs(own) do
+		local entry = item.entry
+		if item.state == "missing" and entry.code and not SelfCastSpell(entry) then
+			set[entry.code] = true
+		end
+	end
+	return set
+end
+
+-- What clicking one of your own buffs does (see the top of this file), or nil for nothing.
+-- An action with only a `tip` just explains why clicking can't help.
+local function OwnAction(entry)
+	local spell = SelfCastSpell(entry)
+	if spell then
+		if entry.kind == "weapon" then
+			return { type = "spell", spell = spell, tip = string.format("Click: cast %s on your weapon.", spell) }
+		end
+		return { type = "spell", spell = spell, unit = "player", tip = string.format("Click: cast %s on yourself.", spell) }
+	end
+	if entry.item then
+		local name = C_Item.GetItemNameByID(entry.item)
+		if IsSecret(name) or not name then
+			name = "Cozy Sleeping Bag"
+		end
+		local tip = string.format("Click: use your %s, then click the ground to place it.", name)
+		if PlayerHasToy and PlayerHasToy(entry.item) then
+			return { type = "toy", toy = entry.item, tip = tip }
+		end
+		local count = C_Item.GetItemCount(entry.item)
+		if not IsSecret(count) and count and count > 0 then
+			return { type = "item", item = "item:" .. entry.item, tip = tip }
+		end
+		return { tip = string.format("You have no %s in your bags.", name) }
+	end
+	if entry.food then
+		return { kind = "food", tip = "Click: pick a food from your bags to eat." }
+	end
+	if entry.code and ns.BuffParty then
+		-- Someone with the addon can cast it: nudge them (nothing in chat).
+		local providers = PartyOn() and ns.BuffParty:GetProviders(entry.code, entry.subgroup) or {}
+		if #providers > 0 then
+			local who = table.concat(providers, ", ")
+			return { kind = "nudge", code = entry.code, who = who,
+				tip = string.format("Click: let %s know you need it. Their AlphaUtils list flashes; nothing is said in chat.", who) }
+		end
+		-- Otherwise someone without it who looks able to: ask in group chat.
+		if ns.BuffParty:CanAsk(entry.castBy, entry.subgroup) then
+			return { kind = "ask",
+				tip = string.format("Click: say in group chat \"%s\"", ns.BuffParty.RequestText(entry.chatName)) }
+		end
+	end
+	return nil
+end
+
+-- One line per group member (with the addon) and buff they need from you.
+local function CollectParty()
+	local items = {}
+	for _, need in ipairs(ns.BuffParty:GetNeeds()) do
+		local entry = entryByCode[need.code]
+		local spell = entry and SelfCastSpell(entry)
+		if spell and (not entry.subgroup or need.inMySubgroup) then
+			items[#items + 1] = {
+				entry = entry, state = "party", code = need.code, full = need.full, name = need.name,
+				title = entry.label .. " - " .. need.name,
+				action = { type = "spell", spell = spell, unit = need.unit,
+					tip = string.format("Click: cast %s on %s.", spell, need.name) },
+			}
+		end
+	end
+	return items
+end
+
+local function Evaluate(silent)
+	local own, fresh = {}, true
+	if db.enabled and HasTracked() then
+		local items, nextCheck = CollectOwn()
+		if items then
+			own = items
+			lastOwn = items
+			ScheduleCheck(nextCheck)
+		else
+			-- Buffs can't be read right now: keep your list as it was. Leaving combat and
+			-- ADDON_RESTRICTION_STATE_CHANGED both look again. Outside combat a timer does
+			-- too, in case buffs open up later than those events.
+			own, fresh = lastOwn, false
+			ScheduleCheck((not InCombatLockdown()) and HIDDEN_RECHECK or nil)
+		end
+	else
+		lastOwn = {}
+		ScheduleCheck(nil)
+	end
+
+	local party = {}
+	if PartyOn() then
+		if fresh then
+			ns.BuffParty:SetLocalState(GetProvides(), GetMissingCodes(own))
+		end
+		party = CollectParty()
+	end
+	for _, item in ipairs(own) do
+		item.title = item.entry.label
+		item.action = OwnAction(item.entry)
 	end
 
 	if moveMode then
-		RenderPreview(items)
+		RenderPreview(own, party)
 		return
 	end
 
-	if #items == 0 then
+	if #own == 0 and #party == 0 then
 		wipe(shownStates) -- all good: the next drop counts as new again
 		HideDisplay()
 		return
@@ -864,21 +1211,64 @@ local function Evaluate(silent)
 		return
 	end
 
-	local isNew = false
+	local newOwn, newParty = false, false
 	local newStates = {}
-	for _, item in ipairs(items) do
+	for _, item in ipairs(own) do
 		newStates[item.entry.key] = item.state
 		if shownStates[item.entry.key] ~= item.state then
-			isNew = true
+			newOwn = true
+		end
+	end
+	for _, item in ipairs(party) do
+		local key = "party:" .. item.code .. ":" .. item.full
+		newStates[key] = "party"
+		if shownStates[key] ~= "party" then
+			newParty = true
 		end
 	end
 	shownStates = newStates
 
-	Render(items)
+	Render(own, party)
 	ShowDisplay(true)
-	if isNew and not silent and GetTime() >= quietUntil then
-		pulse:Restart()
+	if (newOwn or newParty) and not silent and GetTime() >= quietUntil then
+		if newOwn then
+			ownColumn.pulse:Restart()
+		end
+		if newParty then
+			partyColumn.pulse:Restart()
+		end
 		PlayAlert()
+	end
+end
+
+-- Someone in your group with the addon nudged you for a buff you can cast: flash their line
+-- (or the "Party buffs" heading if their line isn't there yet) and play a soft sound.
+local lastNudgeSound = -math.huge
+
+function Module:OnNudge(code, sender)
+	if not display then
+		return
+	end
+	if partyColumn:IsShown() and display:IsShown() then
+		local flashed = false
+		for _, row in ipairs(partyColumn.rows) do
+			local item = row:IsShown() and row.item
+			if item and item.code == code and item.full == sender then
+				row.flash:Restart()
+				flashed = true
+			end
+		end
+		if not flashed then
+			partyColumn.pulse:Restart()
+		end
+	end
+	local now = GetTime()
+	if now - lastNudgeSound >= NUDGE_SOUND_GAP then
+		lastNudgeSound = now
+		local soundKitID = SOUNDKIT and SOUNDKIT[NUDGE_SOUND]
+		if soundKitID then
+			PlaySound(soundKitID, "SFX")
+		end
 	end
 end
 
@@ -912,14 +1302,29 @@ local function IsEventValid(event)
 	return false
 end
 
--- Only listen to what the current settings need.
+-- True if a ticked buff's click depends on what is in your bags (sleeping bag, food).
+local function TracksBagItems()
+	for _, entry in ipairs(entries) do
+		if (entry.item or entry.food) and IsTracked(entry) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Only listen to what the current settings need. With nothing ticked and "Party buffs" off,
+-- nothing at all.
 local function UpdateEventRegistration()
 	eventFrame:UnregisterAllEvents()
-	if not (db.enabled and HasTracked()) then
+	local tracking = db.enabled and HasTracked()
+	local party = PartyOn()
+	if ns.BuffParty then
+		ns.BuffParty:SetEnabled(party)
+	end
+	if not (tracking or party) then
 		return
 	end
 	eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-	eventFrame:RegisterUnitEvent("UNIT_AURA", "player")
 	eventFrame:RegisterEvent("PLAYER_DEAD")
 	eventFrame:RegisterEvent("PLAYER_ALIVE")
 	eventFrame:RegisterEvent("PLAYER_UNGHOST")
@@ -927,11 +1332,6 @@ local function UpdateEventRegistration()
 	eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 	if IsEventValid("ADDON_RESTRICTION_STATE_CHANGED") then
 		eventFrame:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
-	end
-	if TracksWeapons() then
-		eventFrame:RegisterEvent("WEAPON_ENCHANT_CHANGED")
-		eventFrame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
-		eventFrame:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
 	end
 	if db.hideWhenResting then
 		eventFrame:RegisterEvent("PLAYER_UPDATE_RESTING")
@@ -942,6 +1342,18 @@ local function UpdateEventRegistration()
 	eventFrame:RegisterEvent("UNIT_LEVEL")
 	eventFrame:RegisterEvent("PLAYER_LEVEL_UP")
 	eventFrame:RegisterEvent("SPELLS_CHANGED")
+	if not tracking then
+		return -- only sharing with the group: your own buffs aren't read
+	end
+	eventFrame:RegisterUnitEvent("UNIT_AURA", "player")
+	if TracksWeapons() then
+		eventFrame:RegisterEvent("WEAPON_ENCHANT_CHANGED")
+		eventFrame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+		eventFrame:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
+	end
+	if TracksBagItems() then
+		eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
+	end
 end
 
 -- Events that only change who can give a buff refresh silently: the list updates,
@@ -962,6 +1374,10 @@ eventFrame:SetScript("OnEvent", function(_, event, unit)
 		end
 		rosterDirty = true
 		Module:Refresh(true)
+		return
+	end
+	if event == "BAG_UPDATE_DELAYED" then
+		Module:Refresh(true) -- only what a click does can change (do you still have a sleeping bag?)
 		return
 	end
 	if event == "PLAYER_REGEN_DISABLED" then

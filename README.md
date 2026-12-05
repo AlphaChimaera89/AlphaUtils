@@ -6,16 +6,18 @@ this folder.
 - **Map window.** Double-click the minimap to open a small world map. Double-click again to get
   the minimap back.
 - **Live icons.** Herbs, ore and everything else you track show in the map window too.
-- **Gathering Assist.** A round radar in the middle of the screen that turns with you. It shows
-  nearby herbs and ore and draws the shortest walk through them. Left-click the AlphaUtils
+- **Gathering Assist.** A round radar in the middle of the screen that turns with you. Point at
+  herb and ore dots on it and it draws the shortest walk through them. Left-click the AlphaUtils
   button on the minimap to turn it on.
+- **Skill on herb and ore tooltips.** Point at a herb or ore in the world to see the skill it
+  needs and how hard it is for you.
 - **Points of interest.** Innkeepers, repair vendors, trainers and more. You choose which.
 - **Quest icons.** Quest givers, turn-ins and objectives from the addon Questie.
 - **Direction arrow.** Click an icon and an arrow points the way there.
 - **Square minimap.** Optional.
 - **No accidental pings.** Left-clicking the minimap never pings. Right-click still does.
-- **Buff reminder.** Shows which of your chosen buffs are missing. Unchanged from the first
-  AlphaUtils.
+- **Buff reminder.** Shows which of your chosen buffs are missing. Click a buff to cast it, eat,
+  or ask your group for it. Group members with this addon see which buffs they can give you.
 
 ## Installing
 
@@ -43,8 +45,9 @@ V2 starts with fresh settings. To keep your own alert sounds, copy the files fro
 | `/alphautils arrow` | Turns the direction arrow on or off |
 | `/alphautils lock` | Locks or unlocks the map window |
 | `/alphautils gather` | Turns Gathering Assist on or off, like left-clicking the minimap button |
-| `/alphautils gather check` | Says in chat what the minimap has told Gathering Assist. For finding problems |
+| `/alphautils gather check` | Says in chat what Gathering Assist has seen since the radar opened. For finding problems |
 | `/alphautils buffs` | Opens the Tracked Buffs list |
+| `/alphautils party` | Says in chat which group members use this addon and which buffs they shared |
 | `/alphautils sounds` | Opens the Custom Sounds page |
 | `/alphautils move` | Lets you drag the buff reminder. Type it again to lock it |
 
@@ -59,11 +62,19 @@ AlphaUtils V2**. They are saved for each character.
 | Resize it | Drag a corner |
 | Move it | Drag its bronze border |
 | Lock its size and place | Click the padlock in its corner |
-| Look around | Drag inside it. It comes back to you when you move |
+| Look around | Drag inside it. It comes back to you when you move, if following is on |
+| Stop or start following you | Click the button with the centre mark, next to the padlock |
 | Zoom | Mouse wheel |
 
 The window opens over the minimap until you move it. After that, it opens where you left it, at
 the size you gave it. Opening Edit Mode closes it. The name of the zone you are in is at the top.
+
+- **Following.** On (a plain centre mark, the default), the map stays centred on you. Off (the
+  mark has a red "no" sign through it), the map stays where you leave it: it doesn't move as you
+  walk, and doesn't come back after you drag it. Your choice is remembered.
+- **Mouse coordinates.** Below the window are the coordinates of the spot under the mouse, the
+  same numbers the world map uses. If that spot is in another zone, its name is shown too. The
+  game's own coordinates for where you stand show next to them when you have those turned on.
 
 | Setting | What it does |
 |---|---|
@@ -117,52 +128,77 @@ turn.
 - **The bronze outer circle** has four studs. The bigger one on top is the way you face.
 - **The gold inner ring** is how far away the minimap shows nodes: 100 yards. It is always the
   same size on the screen.
-- **Nodes** show as badges: a leaf for a herb, a rock for ore. Their colour shows how hard the node
-  is for you, in the game's colours: red (your skill is too low), orange, yellow, green, grey (no
-  more skill points). They sit on top of the minimap's own yellow dots.
-- **Point at a node** to see its name, the skill it needs and how far away it is. Clicks go
-  through the radar, so it never gets in the way of the game.
-- **The crawling dotted line** is the shortest walk from you through every node you can gather,
-  ending at the last one. Red nodes are left out. It is worked out again when a node is gathered,
-  disappears or shows up, and when a clearly shorter walk turns up as you move.
+- **Nodes** are the minimap's own yellow dots for herbs and ore.
+- **The crawling dotted line** is the shortest walk from you through every node on the route,
+  ending at the last one. It is worked out again when a node joins or leaves the route, and when
+  a clearly shorter walk turns up as you move.
 - **The land** is drawn from the minimap's own pictures, so it reaches the edge of the radar.
   Each picture's corners are put exactly on its neighbours' corners, so there are no seams. In
   caves, Ironforge and the Undercity, the minimap's own ground shows instead.
+
+**Building the route.** The game doesn't tell addons where nodes are, so you show the radar:
+
+| To do this | Do this |
+|---|---|
+| Add a node to the route | Point at its dot. The game's own tooltip shows its name, and the dot joins the route |
+| Take a node off the route (for example, one you can't gather) | Hold Alt and click its dot. The tooltip says "Alt-click: take it off the route" |
+| Put it back | Alt-click the same spot again. Just pointing at it doesn't put it back |
+
+A node also leaves the route by itself when:
+
+- you gather it (your Herb Gathering or Mining finishes right next to it),
+- you point at its spot and nothing is there any more, or
+- you walk so far away that it leaves the gold ring.
+
+The game doesn't say when someone else takes a node. It stays on the route until you point at
+its empty spot or Alt-click it. Nothing is remembered after the radar closes.
+
+**While the radar is open:**
+
+- **Quest and town markers are switched off** on the minimap, so pointing at one can't put it on
+  the route by mistake. That is every entry in the minimap's tracking menu that isn't a tracking
+  spell (quest areas, points of interest, mailboxes, flight masters, vendors, trainers and so
+  on), plus the game's quest arrow and quest objective markers. Find Herbs and Find Minerals stay
+  on. Only what was on is switched off, and exactly that is switched back on when the radar
+  closes, or at the next login if the game closed meanwhile.
+- **Your group's dots and your own arrow** can't be switched off, so the radar leaves them out.
+- **The game world under the radar's square doesn't react to the mouse**: no gathering cursor
+  and no world tooltip there. Clicks and the camera still go through the radar. To gather, click
+  the herb or ore itself outside that square, or walk up to it.
+- **The mouse wheel** still zooms the camera.
 
 | Setting | What it does |
 |---|---|
 | Radar size | 100% to 200%. A bigger radar shows more land around you at the same scale. Nothing is zoomed, and the gold ring stays the same size. |
 | Terrain transparency | How see-through the land is. 100% shows no land at all. |
 
-**If the game hides node names.** In Forever the game can hide what the minimap says from addons.
-The radar can then still see that *something* is there, but not what it is:
+**If pointing does nothing**, point at a few herb or ore dots and type
+`/alphautils gather check`. It says what you are tracking, how many nodes are on the route, how
+many markers are switched off, and how many dots you pointed at, split into hidden names, node
+names, your arrow or group, other things and unreadable ones.
 
-- The badge is **light grey**: a leaf if only Find Herbs is on, a rock if only Find Minerals is
-  on, a star if both are.
-- Pointing at it shows the name if the game allows it, but no difficulty.
-- Hidden nodes stay on the walk, as their difficulty is unknown.
-- The dots of people in your group also have hidden names. Hidden names right next to a group
-  member, or right under your own arrow, are left out.
+Limits:
 
-**If no nodes show up**, stand near some herbs or ore for a few seconds and type
-`/alphautils gather check`. It says how many spots the radar asked about, and how many answers
-had node names, hidden names, other names or nothing at all.
-
-How it works, and its limits:
-
-- The game doesn't tell addons where nodes are. The addon asks the minimap which icon is at many
-  spots around you, about a second for all of them, and works out where each node is from that.
-  It uses only the game's own functions for this, the ones made for the gamepad's on-screen
-  cursor. The real mouse is never moved. While a gamepad cursor is showing, the radar doesn't ask.
 - While the radar is on, the real minimap sits inside it. The game's **Rotate Minimap** option is
   switched on while the radar is open and put back afterwards.
-- Only nodes the minimap shows are found, so you must be tracking herbs or ore. Old nodes are not
-  remembered.
-- Node names are read in English, so the radar finds nodes only in an English game.
-- The search pauses for a moment while you turn quickly.
+- Only nodes the minimap shows can be added, so you must be tracking herbs or ore.
+- The game usually hides node names from addons, so the radar usually can't tell how hard a
+  node is. The skill and colours are on the tooltip in the world instead (next section).
+- Reading the mouse pauses for a moment while you turn quickly.
 - Questie's minimap icons are hidden while the radar is open, as they would catch your clicks in
   the middle of the screen.
 - The radar closes when you open Edit Mode, and can't be opened while the map window is open.
+
+## Herb and ore tooltips
+
+Point at a herb or ore in the world (not on the minimap) and its tooltip gets two extra lines:
+
+- **The skill it needs and your skill**, in the colour of how hard it is for you: red (your skill
+  is too low), orange, yellow, green, grey (no more skill points).
+- **A coloured bar** of those colours, with a white mark at your skill. The numbers under it are
+  the skill where orange, yellow, green and grey start.
+
+If the game hides the node's details from addons, nothing is added.
 
 ## Points of interest
 
@@ -211,6 +247,31 @@ points of interest are always exact.
 - Group versions and all ranks count.
 - The game hides buffs from addons in combat, so the list pauses there and catches up after.
 
+**Clicking a buff on the list** (out of combat only, and not while you are moving the list).
+Point at a buff first: its tooltip says what a click will do.
+
+| Buff | What a click does |
+|---|---|
+| One you can cast | Casts it on yourself, at its highest rank. Weapon buffs go on your weapon |
+| Well Rested | Uses your Cozy Sleeping Bag. Then click the ground to place it |
+| Well Fed | Opens a small window with the food in your bags. Click one to eat it |
+| One a group member with this addon can cast | Their list flashes with a soft sound so they know. Nothing is said in chat |
+| One a group member without this addon could cast | Says in group chat "Can I get *buff name* buff please?" At most once a minute per buff |
+
+Nothing goes to chat for buffs you can give yourself.
+
+**The food window** lists food that gives Well Fed first, then all other food and drink, in case
+a food was missed. It closes after you eat, and when combat starts.
+
+**Party buffs.** Group members who also use this addon share, with hidden addon messages that
+never show in chat, which buffs they can cast and which tracked buffs they are missing.
+
+- A **Party buffs** list opens to the right of your own list, with one line per person and buff
+  they need from you, for example "Arcane Intellect - Sam". Click a line to cast it on them.
+- Messages are only sent when something changes or someone joins, at most once every 2 seconds,
+  and never while the game blocks addon messages (during some boss fights). They are sent after.
+- Turn it off with **Share buffs with your group** on the Buff Reminder page.
+
 **Your own alert sounds:** put `.ogg` or `.mp3` files in `AlphaUtilsV2\Sounds`, type `/reload`,
 then add the file name on the Custom Sounds page. They play at your Master volume.
 
@@ -219,6 +280,10 @@ then add the file name on the Custom Sounds page. They play at your Master volum
 Map window:
 - [ ] Dragging a corner resizes it. Dragging the border moves it. The padlock stops both.
 - [ ] Its size and place are remembered after closing it, and after `/reload`.
+- [ ] The follow button shows a plain centre mark when on, and one with a red "no" sign when off.
+  Off, the map stays put as you walk and after a drag. On again, it comes back to you.
+- [ ] The coordinates under the window match the world map's for the same spot. Pointing into a
+  different zone adds that zone's name.
 - [ ] Closing it puts the minimap back exactly as it was, with its zoom and buttons.
 - [ ] Roads and buildings line up with where you stand.
 - [ ] In a cave, the cave map stays inside the window.
@@ -239,15 +304,33 @@ Gathering Assist:
 - [ ] The radar turns with you. The land lines up with the world, with no squares or lines between
   pictures.
 - [ ] The outer circle and the inner ring look smooth, not pixelly.
-- [ ] Herbs show a leaf and ore a rock, in the right colour for your skill. (Light grey: see
-  "If the game hides node names".)
-- [ ] Pointing at a node shows its name and distance. Clicks and the camera work through the radar.
-- [ ] The dotted line crawls from you through the nodes and changes when you gather one.
-- [ ] `/alphautils gather check` near some nodes: what it says.
-- [ ] Nodes appear about as far away as the gold ring. If they appear well outside it, or
-  only well inside it, say how many yards the tooltip shows.
+- [ ] Pointing at a herb or ore dot shows the game's tooltip and adds the dot to the dotted line.
+- [ ] Clicks and the camera work through the radar. The mouse wheel zooms the camera.
+- [ ] Alt-click on a dot on the route takes it off (the tooltip says so first). Alt-click again
+  puts it back. Without Alt, clicks still go through.
+- [ ] Gathering a node takes it off the line. Pointing at a spot whose node is gone does too.
+- [ ] Quest markers, the quest arrow and town icons disappear from the minimap while the radar is
+  open, and come back exactly as they were when it closes. Find Herbs or Find Minerals stays on.
+- [ ] Your group's dots are never added to the route.
+- [ ] `/alphautils gather check` after pointing at some dots: what it says.
 - [ ] Radar size and terrain transparency work. Closing the radar leaves the minimap and the Rotate
   Minimap option as they were.
+
+Herb and ore tooltips:
+- [ ] Pointing at a herb or ore in the world adds the skill line and the coloured bar, with the
+  white mark at your skill.
+
+Buff reminder:
+- [ ] Clicking a buff you can cast casts it on you (a weapon buff on your weapon).
+- [ ] Clicking Well Rested uses the sleeping bag, and the next click on the ground places it.
+- [ ] Clicking Well Fed opens the food window. Food that gives Well Fed is listed first. Clicking
+  one eats it and closes the window.
+- [ ] In a group with someone without the addon who can give a buff you are missing: clicking it
+  says "Can I get ... buff please?" in group chat, once a minute at most.
+- [ ] Two players with the addon: the Party buffs list shows on the right with "Buff - Name".
+  Clicking casts on them. Clicking your own missing buff flashes their line with a sound.
+- [ ] `/alphautils party` lists the other player and what they shared.
+- [ ] In combat, clicking the list does nothing and the world behind it still takes clicks.
 
 Arrow:
 - [ ] Clicking an icon sets it, on both maps. Following it leads to the icon.
@@ -278,25 +361,38 @@ The addon is made for Interface `16001`. After a game patch, type
 | `PointsOfInterest.lua`, `PointsOfInterestSettings.lua` | Points of interest and their page |
 | `QuestIcons.lua` | Quest icons, read from Questie while you play |
 | `DirectionArrow.lua` | The arrow |
-| `GatheringData.lua` | Herb and ore names, the skill each needs, and difficulty colours |
-| `GatheringScan.lua` | Finds where the node icons are on the minimap |
+| `GatheringData.lua` | Herb and ore names, object numbers, the skill each needs, and difficulty colours |
+| `GatheringNodes.lua` | The nodes on the route, and the spots taken off with Alt-click |
 | `GatheringRoute.lua` | The shortest walk through the nodes |
+| `GatheringMarkers.lua` | Switches quest and town markers off while the radar is open, and back on |
 | `GatheringRadar.lua` | The Gathering Assist radar |
+| `GatheringTooltip.lua` | The skill lines on herb and ore tooltips in the world |
 | `MinimapButton.lua` | The button on the minimap's edge |
 | `Settings.lua` | The main settings page and the chat command |
 | `BuffData.lua`, `BuffReminder.lua`, `BuffReminderSettings.lua`, `CustomSounds.lua` | Buff reminder |
-| `Textures\` | Arrow, padlock, radar ring and node badge pictures, drawn for this addon |
+| `BuffFood.lua` | The food window |
+| `BuffParty.lua` | Party buffs: the hidden addon messages between group members |
+| `Textures\` | Arrow, padlock, follow button and radar ring pictures, drawn for this addon |
 
 - **Pings:** the minimap's `OnMouseUp` script is wrapped. Left clicks are not passed on to
   Blizzard's handler, which would ping. Other buttons are passed on unchanged.
 - **Combat:** the minimap is normally not protected. If another addon makes it so, changes wait
   until combat ends.
 - **Work done:** nothing runs while the window and the radar are closed and the arrow has no
-  target. While the radar is open it asks the minimap about 30 to 90 spots each frame.
-- **Asking the minimap:** each frame, `Minimap:SetUsingSoftCursor(true)`, then
-  `Minimap:UpdateMouseoverAtPoint` and `C_TooltipInfo.GetMinimapMouseover` for each spot, then
-  `SetUsingSoftCursor(false)`. The minimap's mouse is switched on only for that moment, so clicks
-  still go through the radar.
+  target. The buff reminder has no OnUpdate loop; party messages are sent only on changes.
+- **Pointing on the radar:** the minimap gets `SetMouseMotionEnabled(true)` with clicks off, so
+  the game shows its own tooltip but clicks and the camera pass through. Only while Alt is held
+  (`MODIFIER_STATE_CHANGED`) does it take left clicks. What is under the mouse is read with
+  `C_TooltipInfo.GetMinimapMouseover`; the real mouse is never moved.
+- **Buff clicks:** each line is an `InsecureActionButtonTemplate` button (attributes `type`,
+  `spell`, `item`, `toy`, `unit`). It only casts when you click it and does nothing in combat.
+  The lines turn their mouse off in combat and in move mode.
+- **Party messages:** prefix `AlphaUtilsV2`, sent to the group channel with
+  `C_ChatInfo.SendAddonMessage`. `S1;<can cast>;<missing>[;R]` is your state, `N1;<buff>` is a
+  nudge. Nothing is sent while `C_ChatInfo.InChatMessagingLockdown()` is true. Messages from
+  anyone outside your group are ignored.
+- **Markers:** switched off with `C_Minimap.SetTracking` and the `questPOI` setting. What was
+  changed is kept in the saved settings until it has been put back.
 - **Seamless land and smooth rings:** pictures are placed corner by corner with
   `SetVertexOffset`, with pixel snapping off.
 - **Rotate Minimap:** the radar saves the old value in the settings while it has changed it, so it
