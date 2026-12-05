@@ -113,13 +113,15 @@ function Module:OnPostInitialize()
 	--   /alphautils arrow   turn the direction arrow on or off
 	--   /alphautils lock    lock or unlock the map window
 	--   /alphautils gather  turn Gathering Assist on or off (like left-clicking the minimap button)
+	--   /alphautils gather check  print what the minimap has told Gathering Assist (for finding problems)
 	--   /alphautils buffs   open the tracked-buffs list
 	--   /alphautils sounds  open the custom sounds page
 	--   /alphautils move    unlock/lock the buff reminder so it can be dragged
 	SLASH_ALPHAUTILSV21 = "/alphautils"
 	SLASH_ALPHAUTILSV22 = "/alphautilsv2"
 	SlashCmdList.ALPHAUTILSV2 = function(msg)
-		local command = (msg or ""):match("^%s*(%S*)"):lower()
+		local command, rest = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
+		command, rest = command:lower(), rest:lower()
 		if command == "move" then
 			ns.BuffReminder:ToggleMoveMode()
 		elseif command == "buffs" then
@@ -132,6 +134,8 @@ function Module:OnPostInitialize()
 			self.arrowSetting:SetValue(not ns.db.arrow.enabled)
 		elseif command == "lock" then
 			ns.MapWindow:SetLocked(not ns.db.mapLocked)
+		elseif command == "gather" and rest == "check" then
+			ns.GatheringRadar:PrintCheck()
 		elseif command == "gather" then
 			ns.GatheringRadar:Toggle()
 		else

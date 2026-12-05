@@ -28,6 +28,9 @@ this folder.
 
 The two versions can't run together. If both are on, V2 stays off and says so in chat.
 
+When updating, replace the whole folder and **restart the game**. The game only finds new picture
+files at start-up; `/reload` isn't enough for them.
+
 V2 starts with fresh settings. To keep your own alert sounds, copy the files from
 `AlphaUtils\Sounds` to `AlphaUtilsV2\Sounds` and add them again on the Custom Sounds page.
 
@@ -40,6 +43,7 @@ V2 starts with fresh settings. To keep your own alert sounds, copy the files fro
 | `/alphautils arrow` | Turns the direction arrow on or off |
 | `/alphautils lock` | Locks or unlocks the map window |
 | `/alphautils gather` | Turns Gathering Assist on or off, like left-clicking the minimap button |
+| `/alphautils gather check` | Says in chat what the minimap has told Gathering Assist. For finding problems |
 | `/alphautils buffs` | Opens the Tracked Buffs list |
 | `/alphautils sounds` | Opens the Custom Sounds page |
 | `/alphautils move` | Lets you drag the buff reminder. Type it again to lock it |
@@ -110,29 +114,46 @@ A round radar in the middle of the screen. Straight up is the way you face, and 
 turn.
 
 - **The dot in the middle** is you.
-- **The gold ring** is how far away the minimap shows nodes: 100 yards. It is always the same size
-  on the screen.
-- **Nodes** show with the minimap's own icons. A coloured ring around each one shows how hard it is
-  for you, in the game's colours: red (your skill is too low), orange, yellow, green, grey (no more
-  skill points).
+- **The bronze outer circle** has four studs. The bigger one on top is the way you face.
+- **The gold inner ring** is how far away the minimap shows nodes: 100 yards. It is always the
+  same size on the screen.
+- **Nodes** show as badges: a leaf for a herb, a rock for ore. Their colour shows how hard the node
+  is for you, in the game's colours: red (your skill is too low), orange, yellow, green, grey (no
+  more skill points). They sit on top of the minimap's own yellow dots.
 - **Point at a node** to see its name, the skill it needs and how far away it is. Clicks go
   through the radar, so it never gets in the way of the game.
 - **The crawling dotted line** is the shortest walk from you through every node you can gather,
   ending at the last one. Red nodes are left out. It is worked out again when a node is gathered,
   disappears or shows up, and when a clearly shorter walk turns up as you move.
 - **The land** is drawn from the minimap's own pictures, so it reaches the edge of the radar.
-  In caves, Ironforge and the Undercity, the minimap's own ground shows instead.
+  Each picture's corners are put exactly on its neighbours' corners, so there are no seams. In
+  caves, Ironforge and the Undercity, the minimap's own ground shows instead.
 
 | Setting | What it does |
 |---|---|
 | Radar size | 100% to 200%. A bigger radar shows more land around you at the same scale. Nothing is zoomed, and the gold ring stays the same size. |
 | Terrain transparency | How see-through the land is. 100% shows no land at all. |
 
+**If the game hides node names.** In Forever the game can hide what the minimap says from addons.
+The radar can then still see that *something* is there, but not what it is:
+
+- The badge is **light grey**: a leaf if only Find Herbs is on, a rock if only Find Minerals is
+  on, a star if both are.
+- Pointing at it shows the name if the game allows it, but no difficulty.
+- Hidden nodes stay on the walk, as their difficulty is unknown.
+- The dots of people in your group also have hidden names. Hidden names right next to a group
+  member, or right under your own arrow, are left out.
+
+**If no nodes show up**, stand near some herbs or ore for a few seconds and type
+`/alphautils gather check`. It says how many spots the radar asked about, and how many answers
+had node names, hidden names, other names or nothing at all.
+
 How it works, and its limits:
 
 - The game doesn't tell addons where nodes are. The addon asks the minimap which icon is at many
   spots around you, about a second for all of them, and works out where each node is from that.
-  It uses only the game's own functions for this. The real mouse is never moved.
+  It uses only the game's own functions for this, the ones made for the gamepad's on-screen
+  cursor. The real mouse is never moved. While a gamepad cursor is showing, the radar doesn't ask.
 - While the radar is on, the real minimap sits inside it. The game's **Rotate Minimap** option is
   switched on while the radar is open and put back afterwards.
 - Only nodes the minimap shows are found, so you must be tracking herbs or ore. Old nodes are not
@@ -215,10 +236,14 @@ Icons:
 Gathering Assist:
 - [ ] The button sits on the minimap's edge. Left-click turns the radar on and off, right-click
   opens the settings, dragging moves it. It hides while the map window is open.
-- [ ] The radar turns with you. The land lines up with the world, with no lines between pictures.
-- [ ] Herb and ore icons on the radar have a coloured ring, in the right colour for your skill.
+- [ ] The radar turns with you. The land lines up with the world, with no squares or lines between
+  pictures.
+- [ ] The outer circle and the inner ring look smooth, not pixelly.
+- [ ] Herbs show a leaf and ore a rock, in the right colour for your skill. (Light grey: see
+  "If the game hides node names".)
 - [ ] Pointing at a node shows its name and distance. Clicks and the camera work through the radar.
 - [ ] The dotted line crawls from you through the nodes and changes when you gather one.
+- [ ] `/alphautils gather check` near some nodes: what it says.
 - [ ] Nodes appear about as far away as the gold ring. If they appear well outside it, or
   only well inside it, say how many yards the tooltip shows.
 - [ ] Radar size and terrain transparency work. Closing the radar leaves the minimap and the Rotate
@@ -260,7 +285,7 @@ The addon is made for Interface `16001`. After a game patch, type
 | `MinimapButton.lua` | The button on the minimap's edge |
 | `Settings.lua` | The main settings page and the chat command |
 | `BuffData.lua`, `BuffReminder.lua`, `BuffReminderSettings.lua`, `CustomSounds.lua` | Buff reminder |
-| `Textures\` | Arrow, padlock and node ring pictures, drawn for this addon |
+| `Textures\` | Arrow, padlock, radar ring and node badge pictures, drawn for this addon |
 
 - **Pings:** the minimap's `OnMouseUp` script is wrapped. Left clicks are not passed on to
   Blizzard's handler, which would ping. Other buttons are passed on unchanged.
@@ -268,6 +293,12 @@ The addon is made for Interface `16001`. After a game patch, type
   until combat ends.
 - **Work done:** nothing runs while the window and the radar are closed and the arrow has no
   target. While the radar is open it asks the minimap about 30 to 90 spots each frame.
+- **Asking the minimap:** each frame, `Minimap:SetUsingSoftCursor(true)`, then
+  `Minimap:UpdateMouseoverAtPoint` and `C_TooltipInfo.GetMinimapMouseover` for each spot, then
+  `SetUsingSoftCursor(false)`. The minimap's mouse is switched on only for that moment, so clicks
+  still go through the radar.
+- **Seamless land and smooth rings:** pictures are placed corner by corner with
+  `SetVertexOffset`, with pixel snapping off.
 - **Rotate Minimap:** the radar saves the old value in the settings while it has changed it, so it
   can be put back at the next login if the game closed meanwhile.
 - **Global names:** `AlphaUtilsV2DB`, `AlphaUtilsV2SharedDB`, the chat command, and

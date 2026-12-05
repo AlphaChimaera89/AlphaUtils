@@ -4,26 +4,32 @@
 --
 -- WHAT IT SHOWS
 --   * A dot in the middle: you. Straight up is the way you face.
+--   * The outer circle: a bronze band with four studs (the top one, a little bigger, is ahead).
 --   * The inner ring: how far away the minimap shows nodes (DETECTION_YARDS). It is always the
 --     same size on the screen. The "Radar size" setting only makes the outer circle bigger,
---     which shows more land around the ring at the same scale; nothing is zoomed.
+--     which shows more land around the ring at the same scale; nothing is zoomed. Both lines
+--     keep their thickness at every size.
 --   * The ground, see-through as set in the settings ("Terrain transparency").
---   * Nodes with their usual icons, each with a ring in the game's difficulty colour. Point at
---     one to see what it is, the skill it needs and how far away it is.
+--   * Each node as a badge: a leaf for herbs, a rock for ore, in the game's difficulty colour.
+--     It covers the minimap's own yellow dot. Point at one to see what it is, the skill it
+--     needs and how far away it is. When the game hides a node's name from addons (see
+--     GatheringScan.lua) the badge is light grey: its difficulty can't be known.
 --   * A thin dotted line that crawls along the shortest walk through the nodes, starting at
 --     you and ending at the last node. It is worked out again whenever a node appears or
 --     disappears, and when a clearly shorter walk turns up as you move. Nodes your skill is too
 --     low for (red) are left out.
 --
 -- HOW (the same way as the map window)
---   * The real minimap is moved into the radar (LiveIcons.lua), so its icons look exactly like
---     on the minimap and update live. The game's "Rotate Minimap" setting is switched on while
---     the radar is open and put back afterwards. The minimap ignores the mouse here, so clicks
---     and the camera work through the radar; only the node icons answer the mouse, for their
---     tooltip, and even they let clicks through.
---   * Outdoors, the ground is drawn from the game's own minimap pictures (MinimapTiles.lua),
---     turned to match, so it reaches as far as the outer circle. In caves and anywhere those
---     pictures can't be used, the minimap's own ground shows instead.
+--   * The real minimap is moved into the radar (LiveIcons.lua), so its icons update live. The
+--     game's "Rotate Minimap" setting is switched on while the radar is open and put back
+--     afterwards. The minimap ignores the mouse here, so clicks and the camera work through
+--     the radar; only the node badges answer the mouse, for their tooltip, and even they let
+--     clicks through.
+--   * Outdoors, the ground is drawn from the game's own minimap pictures (MinimapTiles.lua), so
+--     it reaches as far as the outer circle. Each picture's four corners are put exactly where
+--     its corners are in the world, turned with you (SetVertexOffset), so neighbours share
+--     their edges and the ground is seamless. In caves and anywhere those pictures can't be
+--     used, the minimap's own ground shows instead.
 --     (OpenMap's stitched pictures are only for maps zoomed far out, which the radar never is.)
 --   * Where the nodes are is found by GatheringScan.lua; the walk by GatheringRoute.lua.
 --
@@ -43,10 +49,6 @@ local EDGE_ROOM = 1.1            -- at 100% the outer circle is this much wider 
 local LOOK_REACH = 1.3           -- nodes are looked for up to this many times the ring
 local PIXELS_PER_YARD = RING_RADIUS / DETECTION_YARDS
 local TILE_YARDS = 1600 / 3      -- ground covered by one minimap picture
--- Turned pictures fade out over their outermost dot, which would leave faint lines between
--- them; each is drawn this much bigger so that its neighbours cover the fade.
-local TILE_OVERLAP = 1.005
-local ROOT2 = math.sqrt(2)
 -- Yards the minimap reaches at each zoom outdoors (as in LiveIcons.lua).
 local OUTDOOR_REACH = { 700 / 3, 200, 500 / 3, 400 / 3, 100, 200 / 3 }
 -- Underground cities: the minimap pictures there show the ground above the city.
@@ -55,19 +57,26 @@ local CHECK_INTERVAL = 0.5       -- seconds between checks of where you are (ind
 local REROUTE_INTERVAL = 1       -- seconds between looks for a shorter walk
 local SHORTER_ENOUGH = 0.95      -- a new walk must be this much shorter to replace the old one
 local TURN_PAUSE = 1.5           -- radians per second: turning faster pauses the search
-local CIRCLE_SEGMENTS = 72
+-- The circles are drawn in short pieces of a band picture, bent round. Pixels the band
+-- reaches outside and inside each circle (its pictures are made for exactly these sizes):
+local OUTER_OUT, OUTER_IN, OUTER_PIECES = 5, 7, 128
+local RING_OUT, RING_IN, RING_PIECES = 4, 4, 96
+local STUD_SIZE, LEAD_STUD_SIZE = 12, 15
 local DOT_SPACING = 10           -- pixels between the route's dots
 local DOT_SPEED = 16             -- pixels per second the dots crawl
 local DOT_SIZE = 4
 local MAX_DOTS = 200
-local NODE_GAP = 9               -- pixels kept free of dots around each node's icon
+local ICON_SIZE = 22             -- a node's badge, which is also the area that shows its tooltip
+local NODE_GAP = 13              -- pixels kept free of dots around each node's badge
 local PLAYER_GAP = 7             -- ... and around you
-local HALO_SIZE = 24             -- the coloured ring around a node's icon
-local PIN_SIZE = 18              -- the area that shows a node's tooltip
 local TOOLTIP_REFRESH = 0.25     -- seconds between tooltip updates (the distance changes)
 
 local TEXTURES = "Interface\\AddOns\\AlphaUtilsV2\\Textures\\"
 local CIRCLE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+local BADGES = { herb = TEXTURES .. "NodeHerb", ore = TEXTURES .. "NodeOre", any = TEXTURES .. "NodeAny" }
+
+-- A texture's corners, for SetVertexOffset (the game's UPPER_LEFT_VERTEX and so on).
+local UPPER_LEFT, LOWER_LEFT, UPPER_RIGHT, LOWER_RIGHT = 1, 2, 3, 4
 
 -- Frame levels above the radar. LiveIcons.lua puts the minimap 10 above the host.
 local LEVEL_GROUND, LEVEL_HOST, LEVEL_OVERLAY, LEVEL_PINS = 1, 2, 40, 50
@@ -87,10 +96,11 @@ local BASE_RADIUS = SmallestReachOverRing() * PIXELS_PER_YARD * EDGE_ROOM
 
 local radar, ground, groundMask, host, overlay, pinLayer
 local playerDot, playerOutline
-local circles = {}                -- the outer circle and the ring, each a list of line pieces
+local rings = {}                  -- [name] = the pieces of a circle
+local studs = {}
 local tiles, freeTiles = {}, {}   -- [column * 64 + row] = ground picture
 local tilesWorld                  -- the game map the pictures are for
-local halos, dots = {}, {}
+local icons, dots = {}, {}
 local pins, freePins = {}, {}     -- [node] = its tooltip area
 
 local wanted = false              -- should the radar be on?
@@ -149,36 +159,82 @@ local function ToRadar(x, y)
 	return (north * view.sin - west * view.cos) * PIXELS_PER_YARD, (north * view.cos + west * view.sin) * PIXELS_PER_YARD
 end
 
+-- Pictures with their corners placed one by one ------------------------------------------------
+
+local function NewQuad(parent, layer, subLevel)
+	local tex = parent:CreateTexture(nil, layer, nil, subLevel)
+	if tex.SetSnapToPixelGrid then
+		tex:SetSnapToPixelGrid(false)
+		tex:SetTexelSnappingBias(0)
+	end
+	return tex
+end
+
+-- Give a picture a box of this size; PlaceQuad then moves the box's corners.
+local function SizeQuad(tex, width, height)
+	tex.halfW, tex.halfH = width / 2, height / 2
+	tex:SetSize(width, height)
+end
+
+-- Put a picture's corners at four points, in pixels from the radar's middle: its upper left,
+-- lower left, upper right and lower right corner. Neighbours given the same corner points meet
+-- exactly, with no gap and no overlap.
+local function PlaceQuad(tex, ulx, uly, llx, lly, urx, ury, lrx, lry)
+	local cx, cy = (ulx + llx + urx + lrx) / 4, (uly + lly + ury + lry) / 4
+	local hw, hh = tex.halfW, tex.halfH
+	tex:SetPoint("CENTER", radar, "CENTER", cx, cy)
+	tex:SetVertexOffset(UPPER_LEFT, ulx - cx + hw, uly - cy - hh)
+	tex:SetVertexOffset(LOWER_LEFT, llx - cx + hw, lly - cy + hh)
+	tex:SetVertexOffset(UPPER_RIGHT, urx - cx - hw, ury - cy - hh)
+	tex:SetVertexOffset(LOWER_RIGHT, lrx - cx - hw, lry - cy + hh)
+end
+
 -- Circles ------------------------------------------------------------------------------
 
-local function DrawCircle(key, radius, thickness, r, g, b, a, subLevel)
-	local lines = circles[key]
-	if not lines then
-		lines = {}
-		circles[key] = lines
+-- A circle made of `count` pieces of a band picture: the picture's top edge goes round the
+-- outside (radius + outside), its bottom edge round the inside (radius - inside).
+local function DrawRing(name, file, radius, outside, inside, count, subLevel)
+	local pieces = rings[name]
+	if not pieces then
+		pieces = {}
+		rings[name] = pieces
 	end
-	for i = 1, CIRCLE_SEGMENTS do
-		local line = lines[i]
-		if not line then
-			line = overlay:CreateLine(nil, "OVERLAY", nil, subLevel)
-			lines[i] = line
+	local rOut, rIn = radius + outside, radius - inside
+	local step = 2 * math.pi / count
+	for i = 1, count do
+		local tex = pieces[i]
+		if not tex then
+			tex = NewQuad(overlay, "OVERLAY", subLevel)
+			tex:SetTexture(file, "CLAMP", "CLAMP", "LINEAR")
+			pieces[i] = tex
 		end
-		local from, to = (i - 1) / CIRCLE_SEGMENTS * 2 * math.pi, i / CIRCLE_SEGMENTS * 2 * math.pi
-		line:SetThickness(thickness)
-		line:SetColorTexture(r, g, b, a)
-		line:SetStartPoint("CENTER", radar, math.cos(from) * radius, math.sin(from) * radius)
-		line:SetEndPoint("CENTER", radar, math.cos(to) * radius, math.sin(to) * radius)
+		local c0, s0 = math.cos((i - 1) * step), math.sin((i - 1) * step)
+		local c1, s1 = math.cos(i * step), math.sin(i * step)
+		SizeQuad(tex, rOut * step, outside + inside)
+		PlaceQuad(tex, rOut * c0, rOut * s0, rIn * c0, rIn * s0, rOut * c1, rOut * s1, rIn * c1, rIn * s1)
+		tex:Show()
 	end
 end
 
 local function Layout()
 	local outer = OuterRadius()
 	radar:SetSize(2 * outer, 2 * outer)
-	-- A dark line under each light one, so they show on bright and dark ground alike.
-	DrawCircle("outerShadow", outer, 3, 0, 0, 0, 0.45, 0)
-	DrawCircle("outer", outer, 1.25, 0.95, 0.93, 0.85, 0.85, 1)
-	DrawCircle("ringShadow", RING_RADIUS, 3, 0, 0, 0, 0.35, 0)
-	DrawCircle("ring", RING_RADIUS, 1.25, 1, 0.82, 0.35, 0.75, 1)
+	DrawRing("ring", TEXTURES .. "RingInner", RING_RADIUS, RING_OUT, RING_IN, RING_PIECES, 0)
+	DrawRing("outer", TEXTURES .. "RingOuter", outer, OUTER_OUT, OUTER_IN, OUTER_PIECES, 1)
+	-- Studs on top, right, bottom and left; the one on top marks the way you face.
+	for i = 1, 4 do
+		local stud = studs[i]
+		if not stud then
+			stud = overlay:CreateTexture(nil, "OVERLAY", nil, 2)
+			stud:SetTexture(TEXTURES .. "RingStud")
+			studs[i] = stud
+		end
+		local angle = math.pi / 2 * i -- i = 1 is the top one
+		local size = i == 1 and LEAD_STUD_SIZE or STUD_SIZE
+		stud:SetSize(size, size)
+		stud:SetPoint("CENTER", radar, "CENTER", math.floor(math.cos(angle) * outer * 1000 + 0.5) / 1000, math.floor(math.sin(angle) * outer * 1000 + 0.5) / 1000)
+		stud:Show()
+	end
 end
 
 -- Ground ---------------------------------------------------------------------------------
@@ -192,20 +248,24 @@ local function HideTiles()
 end
 
 local function NewTile()
-	local tex = ground:CreateTexture(nil, "ARTWORK")
-	if tex.SetSnapToPixelGrid then
-		tex:SetSnapToPixelGrid(false)
-		tex:SetTexelSnappingBias(0)
-	end
+	local tex = NewQuad(ground, "ARTWORK")
+	local size = TILE_YARDS * PIXELS_PER_YARD
+	SizeQuad(tex, size, size)
 	tex:AddMaskTexture(groundMask)
 	return tex
 end
 
+-- Where a corner of the picture grid is on the radar. Edge `row` runs along the top of picture
+-- row `row`; edge `col` along the left of picture column `col`. Column 32 starts at world Y 0
+-- and row 32 at world X 0; both count the other way. Whole numbers only, so two pictures that
+-- share a corner get exactly the same point.
+local function Corner(col, row)
+	return ToRadar((32 - row) * TILE_YARDS, (32 - col) * TILE_YARDS)
+end
+
 local usedTiles = {}
 
--- Draw the minimap pictures under the radar, turned with it. SetRotation turns the picture
--- inside its box and shrinks it to fit any angle, so each box is 1.41 times the picture's
--- size; outside the picture the box is see-through.
+-- Draw the minimap pictures under the radar, turned with it.
 local function DrawTiles(outer)
 	local list = ns.MinimapTiles and ns.MinimapTiles[view.world]
 	if tilesWorld ~= view.world then
@@ -221,13 +281,11 @@ local function DrawTiles(outer)
 	local c1 = math.min(63, math.floor(32 - (view.y - reach) / TILE_YARDS))
 	local r0 = math.max(0, math.floor(32 - (view.x + reach) / TILE_YARDS))
 	local r1 = math.min(63, math.floor(32 - (view.x - reach) / TILE_YARDS))
-	local size = TILE_YARDS * PIXELS_PER_YARD * ROOT2 * TILE_OVERLAP
 	wipe(usedTiles)
 	for col = c0, c1 do
 		for row = r0, r1 do
 			local key = col * 64 + row
 			local file = list[key]
-			-- Column 32 starts at world Y 0 and row 32 at world X 0; both count the other way.
 			local north = (32 - row - 0.5) * TILE_YARDS
 			local west = (32 - col - 0.5) * TILE_YARDS
 			local dn, dw = north - view.x, west - view.y
@@ -235,14 +293,17 @@ local function DrawTiles(outer)
 				local tex = tiles[key]
 				if not tex then
 					tex = table.remove(freeTiles) or NewTile()
-					tex:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE", "LINEAR")
-					tex:SetSize(size, size)
+					-- CLAMP: the picture's edge dots run right up to its edge, no fading out.
+					tex:SetTexture(file, "CLAMP", "CLAMP", "LINEAR")
 					tex:Show()
 					tiles[key] = tex
 				end
-				local x, y = ToRadar(north, west)
-				tex:SetPoint("CENTER", radar, "CENTER", x, y)
-				tex:SetRotation(-view.facing)
+				-- The picture's top left is its north-west corner.
+				local ulx, uly = Corner(col, row)
+				local llx, lly = Corner(col, row + 1)
+				local urx, ury = Corner(col + 1, row)
+				local lrx, lry = Corner(col + 1, row + 1)
+				PlaceQuad(tex, ulx, uly, llx, lly, urx, ury, lrx, lry)
 				usedTiles[key] = true
 			end
 		end
@@ -294,7 +355,11 @@ end
 
 local COLORS = ns.GatheringData.COLORS
 
+-- A node's difficulty colour name; "unknown" when the game hides its name.
 local function Difficulty(node)
+	if not node.info then
+		return "unknown"
+	end
 	return ns.GatheringData.GetDifficulty(node.info)
 end
 
@@ -309,17 +374,29 @@ local function ShowTooltip(pin)
 		return
 	end
 	local info = node.info
-	local difficulty = Difficulty(node)
-	local color = COLORS[difficulty]
-	local rank, skillName = ns.GatheringData.GetSkill(info.skill)
-	local skill = skillName or info.profession
 	GameTooltip:SetOwner(pin, "ANCHOR_RIGHT")
-	GameTooltip:AddLine(node.name, color[1], color[2], color[3])
-	if difficulty == "red" then
-		GameTooltip:AddLine(string.format("Needs %s %d (you have %d)", skill, info.needs, rank), 1, 0.1, 0.1)
-		GameTooltip:AddLine("Left out of the route until you can gather it.", 0.8, 0.8, 0.8, true)
+	if info then
+		local difficulty = Difficulty(node)
+		local color = COLORS[difficulty]
+		local rank, skillName = ns.GatheringData.GetSkill(info.skill)
+		local skill = skillName or info.profession
+		GameTooltip:AddLine(node.name, color[1], color[2], color[3])
+		if difficulty == "red" then
+			GameTooltip:AddLine(string.format("Needs %s %d (you have %d)", skill, info.needs, rank), 1, 0.1, 0.1)
+			GameTooltip:AddLine("Left out of the route until you can gather it.", 0.8, 0.8, 0.8, true)
+		else
+			GameTooltip:AddLine(string.format("%s %d", skill, info.needs), 1, 1, 1)
+		end
 	else
-		GameTooltip:AddLine(string.format("%s %d", skill, info.needs), 1, 1, 1)
+		-- The game hides the name from addons. It can still be shown, just not read; if even
+		-- that fails, say what kind of node it is. (A hidden text can't be compared with nil,
+		-- but "if hidden" is allowed: only nil counts as false.)
+		local color = COLORS.unknown
+		local shown = node.hidden and pcall(GameTooltip.AddLine, GameTooltip, node.hidden, color[1], color[2], color[3])
+		if not shown then
+			GameTooltip:AddLine(ns.GatheringData.KIND_NAMES[node.kind] or "Node", color[1], color[2], color[3])
+		end
+		GameTooltip:AddLine("The game hides this node's name from addons, so its difficulty can't be shown.", 0.8, 0.8, 0.8, true)
 	end
 	GameTooltip:AddLine(string.format("%d yards away", math.floor(Distance(node) + 0.5)), 0.8, 0.8, 0.8)
 	GameTooltip:Show()
@@ -344,7 +421,7 @@ local function TakePin(node)
 	pin = table.remove(freePins)
 	if not pin then
 		pin = CreateFrame("Frame", nil, pinLayer)
-		pin:SetSize(PIN_SIZE, PIN_SIZE)
+		pin:SetSize(ICON_SIZE, ICON_SIZE)
 		pin:EnableMouseMotion(true)
 		pin:SetScript("OnEnter", ShowTooltip)
 		pin:SetScript("OnLeave", function(self)
@@ -359,12 +436,11 @@ local function TakePin(node)
 	return pin
 end
 
-local function NewHalo(index)
-	local halo = overlay:CreateTexture(nil, "OVERLAY", nil, 2)
-	halo:SetTexture(TEXTURES .. "NodeRing")
-	halo:SetSize(HALO_SIZE, HALO_SIZE)
-	halos[index] = halo
-	return halo
+local function NewIcon(index)
+	local icon = overlay:CreateTexture(nil, "OVERLAY", nil, 4)
+	icon:SetSize(ICON_SIZE, ICON_SIZE)
+	icons[index] = icon
+	return icon
 end
 
 local function NewDot(index)
@@ -385,17 +461,22 @@ local function DrawNodes(outer)
 		local x, y = ToRadar(node.x, node.y)
 		if x * x + y * y <= outer * outer then
 			count = count + 1
-			local halo = halos[count] or NewHalo(count)
+			local icon = icons[count] or NewIcon(count)
+			local file = BADGES[node.kind] or BADGES.any
+			if icon.file ~= file then
+				icon:SetTexture(file)
+				icon.file = file
+			end
 			local color = COLORS[Difficulty(node)]
-			halo:SetVertexColor(color[1], color[2], color[3], 0.95)
-			halo:SetPoint("CENTER", radar, "CENTER", x, y)
-			halo:Show()
+			icon:SetVertexColor(color[1], color[2], color[3], 1)
+			icon:SetPoint("CENTER", radar, "CENTER", x, y)
+			icon:Show()
 			TakePin(node):SetPoint("CENTER", radar, "CENTER", x, y)
 			seenNodes[node] = true
 		end
 	end
-	for i = count + 1, #halos do
-		halos[i]:Hide()
+	for i = count + 1, #icons do
+		icons[i]:Hide()
 	end
 	for node, pin in pairs(pins) do
 		if not seenNodes[node] then
@@ -467,8 +548,8 @@ local function DrawRoute(outer)
 end
 
 local function HideNodes()
-	for _, halo in ipairs(halos) do
-		halo:Hide()
+	for _, icon in ipairs(icons) do
+		icon:Hide()
 	end
 	for _, dot in ipairs(dots) do
 		dot:Hide()
@@ -726,6 +807,35 @@ function Radar:OnSettingsChanged()
 	if active then
 		Layout()
 		ApplyGround()
+	end
+end
+
+-- "/alphautils gather check": what the minimap has answered since the radar opened, so that a
+-- problem in game can be told apart (no answers at all, hidden names, other names...).
+function Radar:PrintCheck()
+	local say = "|cff33ff99AlphaUtils:|r "
+	if not active then
+		print(say .. "Gathering Assist is off. Turn it on, stand near some herbs or ore for a few seconds, then type /alphautils gather check again.")
+		return
+	end
+	local s = ns.GatheringScan:GetStats()
+	print(say .. string.format("Spots asked: %d. Empty: %d. Node names: %d. Hidden names: %d (%d left out). Other names: %d. Unreadable: %d.",
+		s.probes, s.empty, s.named, s.hidden, s.hiddenLeftOut, s.other, s.unreadable))
+	local herb, ore = ns.GatheringData.GetTrackedKinds()
+	local tracking = (herb and ore) and "Find Herbs and Find Minerals" or (herb and "Find Herbs") or (ore and "Find Minerals") or "no gathering tracking"
+	local note = ""
+	if s.paused == "gamepad" then
+		note = " Paused while the gamepad cursor is shown."
+	elseif s.paused == "missing" then
+		note = " This game version lacks the functions needed to find nodes."
+	end
+	print(say .. string.format("Tracking: %s. Nodes on the radar: %d. Mode: %s.%s", tracking, #ns.GatheringScan:GetNodes(), mode == "map" and "drawn ground" or "minimap ground", note))
+	if #s.names > 0 or #s.otherNames > 0 then
+		local seen = #s.names > 0 and table.concat(s.names, ", ") or "no node names"
+		if #s.otherNames > 0 then
+			seen = seen .. "; not nodes: " .. table.concat(s.otherNames, ", ")
+		end
+		print(say .. "Seen: " .. seen)
 	end
 end
 

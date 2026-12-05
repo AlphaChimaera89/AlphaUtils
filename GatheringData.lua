@@ -51,17 +51,49 @@ Data.COLORS = {
 	unknown = { 0.85, 0.85, 0.85 }, -- your skill couldn't be read
 }
 
-local nodes = {} -- [name] = { name, skill = skill number, profession = English name, needs = level }
+-- What the radar calls a node whose name the game keeps from addons (see GatheringScan.lua).
+-- "any": both kinds of tracking are on, so it could be either.
+Data.KIND_NAMES = { herb = "Herb", ore = "Ore", any = "Herb or ore" }
+
+local nodes = {} -- [name] = { name, kind, skill = skill number, profession = English name, needs = level }
 for name, needs in pairs(HERBS) do
-	nodes[name] = { name = name, skill = HERBALISM, profession = "Herbalism", needs = needs }
+	nodes[name] = { name = name, kind = "herb", skill = HERBALISM, profession = "Herbalism", needs = needs }
 end
 for name, needs in pairs(ORES) do
-	nodes[name] = { name = name, skill = MINING, profession = "Mining", needs = needs }
+	nodes[name] = { name = name, kind = "ore", skill = MINING, profession = "Mining", needs = needs }
 end
 
 -- The node with this minimap name, or nil if it isn't a herb or ore.
 function Data.Find(name)
 	return nodes[name]
+end
+
+-- Which gathering tracking is on: two booleans, Find Herbs and Find Minerals.
+local FIND_HERBS, FIND_MINERALS = 2383, 2580 -- the game's spell numbers
+function Data.GetTrackedKinds()
+	local herb, ore = false, false
+	local api = C_Minimap
+	if not (api and api.GetNumTrackingTypes and api.GetTrackingInfo) then
+		return herb, ore
+	end
+	local ok, count = pcall(api.GetNumTrackingTypes)
+	if not ok or ns.IsSecret(count) or type(count) ~= "number" then
+		return herb, ore
+	end
+	for i = 1, count do
+		local got, info = pcall(api.GetTrackingInfo, i)
+		if got and type(info) == "table" and not ns.IsSecret(info) then
+			local active, spell = info.active, info.spellID
+			if not ns.IsSecret(active) and active and not ns.IsSecret(spell) then
+				if spell == FIND_HERBS then
+					herb = true
+				elseif spell == FIND_MINERALS then
+					ore = true
+				end
+			end
+		end
+	end
+	return herb, ore
 end
 
 -- Your skill --------------------------------------------------------------------------
