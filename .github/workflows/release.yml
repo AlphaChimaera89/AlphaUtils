@@ -1,9 +1,9 @@
 name: Release on version change
 
-# Every push to main reads the version from the addon's TOC file.
-# If that version has no tag, the first job creates it. If there is no
-# GitHub release for that version, the second job checks out the tag and
-# packages the addon. Pushes that don't change the version do nothing.
+# A push to main reads the version from the addon's TOC file.
+# If the version has no tag, the push run creates it, then starts a manual
+# run on that tag. The packager only packages manual runs on a tag, so that
+# run publishes the GitHub release. Pushes that don't change the version do nothing.
 
 on:
   push:
@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   tag:
@@ -48,13 +49,20 @@ jobs:
             echo "Release v$VERSION already exists. Nothing to publish."
             echo "needs_release=false" >> "$GITHUB_OUTPUT"
           else
-            echo "No release for v$VERSION yet. Will package it."
+            echo "No release for v$VERSION yet."
             echo "needs_release=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Start the packaging run on the tag
+        if: steps.version.outputs.needs_release == 'true' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run release.yml --ref "v${{ steps.version.outputs.version }}"
+
   package:
     needs: tag
-    if: needs.tag.outputs.needs_release == 'true'
+    if: needs.tag.outputs.needs_release == 'true' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout the release tag
@@ -67,8 +75,3 @@ jobs:
         uses: BigWigsMods/packager@v2
         env:
           GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
-          # The packager refuses to package a commit that has a tag when the run
-          # comes from a branch push. This run is for the release tag, so say so.
-          GITHUB_REF: refs/tags/v${{ needs.tag.outputs.version }}
-          # The packager also skips push-triggered runs, so present this step as a manual run.
-          GITHUB_EVENT_NAME: workflow_dispatch
