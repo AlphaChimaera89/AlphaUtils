@@ -1,0 +1,18 @@
+## Interface: 16001
+## Title: AlphaUtils
+## Notes: Quality-of-life tweaks: wide or square minimap without left-click pings, and a buff reminder.
+## Version: 2.0.0
+## SavedVariablesPerCharacter: AlphaUtilsDB
+## SavedVariables: AlphaUtilsSharedDB
+
+# Interface 16001 = WoW: Forever 1.60.1. Verify in game with: /dump select(4, GetBuildInfo())
+
+Core.lua
+Minimap.lua
+MinimapTiles.lua
+WideMap.lua
+Settings.lua
+BuffData.lua
+BuffReminder.lua
+BuffReminderSettings.lua
+CustomSounds.lua
