@@ -67,3 +67,6 @@ jobs:
         uses: BigWigsMods/packager@v2
         env:
           GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+          # The packager refuses to package a commit that has a tag when the run
+          # comes from a branch push. This run is for the release tag, so say so.
+          GITHUB_REF: refs/tags/v${{ needs.tag.outputs.version }}
