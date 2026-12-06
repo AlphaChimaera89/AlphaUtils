@@ -16,7 +16,8 @@
 -- A state is only sent when it changes, when someone joins the group, or when asked, and
 -- never more than once every 2 seconds. Nothing is sent while the game locks chat for
 -- addons (C_ChatInfo.InChatMessagingLockdown, during boss fights); it is sent afterwards.
--- Messages from anyone outside your group are ignored.
+-- Messages from anyone outside your group are ignored. Senders are matched to group members
+-- by name, written the way WoW: Forever writes them ("First Surname"; see Names below).
 
 local _, ns = ...
 
@@ -34,10 +35,15 @@ local ASK_TEXT = "Can I get %s buff please?"
 
 local IsSecret = ns.IsSecret
 
+local MAX_STRANGERS = 5     -- names kept for /alphautils party of senders that matched nobody
+
 local enabled = false
-local myName                -- "Name-Realm"
-local members = {}          -- [full name] = { provides = { [code] = true }, missing = { [code] = true } }
-local roster = {}           -- [full name] = true for every other group member last time we looked
+local myNames = {}          -- [each way your own name can be written] = true
+local members = {}          -- [name key] = { provides = { [code] = true }, missing = { [code] = true } }
+local roster = {}           -- [name key] = true for every other group member last time we looked
+local spellings = {}        -- [each way a group member's name can be written] = their name key
+local strangers = {}        -- senders whose name matched nobody in the group (for /alphautils party)
+local sentCount, lastSentAt, lastProblem = 0, nil, nil
 local wasInGroup = false
 local myProvides, myMissing = {}, {}
 local lastSent              -- the state last sent (without the R flag)
@@ -49,6 +55,14 @@ local nudgeTimes, askTimes = {}, {}
 local eventFrame = CreateFrame("Frame")
 
 -- Names ----------------------------------------------------------------------------------
+-- On WoW: Forever characters have a surname, and names carry no realm (each name is unique in
+-- the region). UnitName(unit) gives the first name and the surname, and the game writes the
+-- whole name as "First Surname", with its surname separator (a space) between the two. That is
+-- also how an addon message says who sent it. (Blizzard_FrameXMLUtil/Camelot/NameUtil.lua in
+-- the Forever client builds names the same way.) A character without a surname is just "First".
+-- A sender with "-YourRealm" on the end has it taken off, in case one ever arrives like that.
+-- The "Name-Realm" shape of other WoW versions (UnitName's second value is then a realm) is
+-- recognised too.
 
 local function RealmName()
 	local realm = GetNormalizedRealmName and GetNormalizedRealmName()
@@ -58,35 +72,66 @@ local function RealmName()
 	return realm
 end
 
--- "Name-Realm" for any name, with or without a realm.
-local function Normalize(name)
-	if type(name) ~= "string" or name == "" then
+local function SurnameSeparator()
+	local consts = Constants and Constants.CharacterNameSeparatorConsts
+	local separator = consts and consts.CHARACTERNAME_SURNAME_SEPARATOR
+	if not IsSecret(separator) and type(separator) == "string" and separator ~= "" then
+		return separator
+	end
+	return " "
+end
+
+-- A string that can be used: not hidden, not empty.
+local function Text(value)
+	if IsSecret(value) or type(value) ~= "string" or value == "" then
 		return nil
 	end
-	if name:find("-", 1, true) then
-		return name
+	return value
+end
+
+-- The ways a unit's name can be written: first its key ("First Surname"), then the other
+-- spelling a message might use. Nil while the game hides the name.
+local function UnitNames(unit)
+	local first, second = UnitName(unit)
+	if IsSecret(first) or IsSecret(second) then
+		return nil
+	end
+	first, second = Text(first), Text(second)
+	if not first or first == UNKNOWNOBJECT then
+		return nil
+	end
+	if second then
+		return { first .. SurnameSeparator() .. second, first .. "-" .. second }
+	end
+	return { first }
+end
+
+-- A unit's name key, or nil while the game hides it.
+local function UnitKey(unit)
+	local names = UnitNames(unit)
+	return names and names[1]
+end
+
+-- Who an addon message came from, without a "-YourRealm" ending. Nil if it can't be read.
+local function SenderName(sender)
+	sender = Text(sender)
+	if not sender then
+		return nil
 	end
 	local realm = RealmName()
-	return realm and (name .. "-" .. realm) or name
+	if realm then
+		local ending = "-" .. realm
+		if #sender > #ending and sender:sub(-#ending) == ending then
+			sender = sender:sub(1, -#ending - 1)
+		end
+	end
+	return sender
 end
 
--- A unit's "Name-Realm", or nil while the game hides it.
-local function FullName(unit)
-	local name, realm = UnitFullName(unit)
-	if IsSecret(name) or IsSecret(realm) or type(name) ~= "string" or name == "" or name == UNKNOWNOBJECT then
-		return nil
-	end
-	if type(realm) == "string" and realm ~= "" then
-		return name .. "-" .. realm
-	end
-	return Normalize(name)
-end
-
-function Party.ShortName(full)
-	if Ambiguate then
-		return Ambiguate(full, "short")
-	end
-	return (full:match("^[^-]+")) or full
+-- The name shown on the reminder: the first name ("Sam" for "Sam Brightwood").
+function Party.ShortName(key)
+	local cut = key:find(SurnameSeparator(), 1, true) or key:find("-", 1, true)
+	return cut and key:sub(1, cut - 1) or key
 end
 
 -- The group ------------------------------------------------------------------------------
@@ -180,21 +225,53 @@ function Party.StateText(provides, missing, request)
 	return "S1;" .. CodeList(provides) .. ";" .. CodeList(missing) .. (request and ";R" or "")
 end
 
+-- The name of a SendAddonMessage result code ("AddOnMessageLockdown"), for /alphautils party.
+local function ResultName(result)
+	local results = Enum and Enum.SendAddonMessageResult
+	if type(results) == "table" then
+		for name, value in pairs(results) do
+			if value == result then
+				return name
+			end
+		end
+	end
+	return tostring(result)
+end
+
 -- Returns true if the game took the message.
 local function Send(text)
 	local channel = GroupChannel()
-	if not channel or ChatLocked() or not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then
+	if not channel then
+		return false
+	end
+	if ChatLocked() then
+		lastProblem = "the game was blocking addon messages (it does during some fights)"
+		return false
+	end
+	if not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then
+		lastProblem = "this game version can't send addon messages"
 		return false
 	end
 	local ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX, text, channel)
+	local accepted
 	if not ok then
-		return false
+		accepted = false
+		lastProblem = "sending failed: " .. tostring(result)
+	else
+		local results = Enum and Enum.SendAddonMessageResult
+		if type(result) == "number" and results and results.Success ~= nil then
+			accepted = result == results.Success
+		else
+			accepted = result ~= false
+		end
+		if not accepted then
+			lastProblem = "the game refused a message (" .. ResultName(result) .. ")"
+		end
 	end
-	local results = Enum and Enum.SendAddonMessageResult
-	if type(result) == "number" and results and results.Success ~= nil then
-		return result == results.Success
+	if accepted then
+		sentCount, lastSentAt, lastProblem = sentCount + 1, GetTime(), nil
 	end
-	return result ~= false
+	return accepted
 end
 
 local FlushSend
@@ -263,23 +340,33 @@ local function Notify(silent)
 end
 
 local function UpdateRoster()
-	myName = FullName("player") or myName
-	local now, gained = {}, false
+	local mine = UnitNames("player")
+	if mine then
+		myNames = {}
+		for _, name in ipairs(mine) do
+			myNames[name] = true
+		end
+	end
+	local now, written, gained = {}, {}, false
 	EachMember(function(unit)
-		local full = FullName(unit)
-		if full then
-			now[full] = true
-			if not roster[full] then
+		local names = UnitNames(unit)
+		if names then
+			local key = names[1]
+			now[key] = true
+			for _, name in ipairs(names) do
+				written[name] = key
+			end
+			if not roster[key] then
 				gained = true
 			end
 		end
 	end)
-	for full in pairs(members) do
-		if not now[full] then
-			members[full] = nil -- left the group
+	for key in pairs(members) do
+		if not now[key] then
+			members[key] = nil -- left the group
 		end
 	end
-	roster = now
+	roster, spellings = now, written
 	local inGroup = GroupChannel() ~= nil
 	if inGroup and not wasInGroup then
 		QueueSend(true, true) -- just joined (or logged in while in a group): ask for theirs
@@ -288,6 +375,7 @@ local function UpdateRoster()
 	elseif not inGroup then
 		lastSent = nil
 		wipe(members)
+		wipe(strangers)
 	end
 	wasInGroup = inGroup
 end
@@ -301,15 +389,25 @@ local function OnAddonMessage(prefix, text, sender)
 	if IsSecret(text) or IsSecret(sender) or type(text) ~= "string" then
 		return
 	end
-	sender = Normalize(sender)
-	if not sender or sender == myName then
+	local name = SenderName(sender)
+	if not name or myNames[name] then
 		return -- our own message coming back
 	end
-	if not roster[sender] then
+	if not spellings[name] then
 		UpdateRoster() -- the roster may not have caught up yet
-		if not roster[sender] then
-			return
+	end
+	sender = spellings[name]
+	if not sender then
+		-- Nobody in the group by that name: kept for /alphautils party, then ignored.
+		for _, known in ipairs(strangers) do
+			if known == name then
+				return
+			end
 		end
+		if #strangers < MAX_STRANGERS then
+			strangers[#strangers + 1] = name
+		end
+		return
 	end
 	local kind, first, second, third = strsplit(";", text)
 	if kind == "S1" then
@@ -350,7 +448,7 @@ function Party:GetNeeds()
 		return list
 	end
 	EachMember(function(unit, inMySubgroup)
-		local full = FullName(unit)
+		local full = UnitKey(unit)
 		local info = full and members[full]
 		if info and IsUsable(unit) then
 			for code in pairs(info.missing) do
@@ -363,6 +461,8 @@ function Party:GetNeeds()
 	table.sort(list, function(a, b)
 		if a.name ~= b.name then
 			return a.name < b.name
+		elseif a.full ~= b.full then
+			return a.full < b.full -- two people with the same first name
 		end
 		return a.code < b.code
 	end)
@@ -376,7 +476,7 @@ function Party:GetProviders(code, subgroupOnly)
 		return names
 	end
 	EachMember(function(unit, inMySubgroup)
-		local full = FullName(unit)
+		local full = UnitKey(unit)
 		local info = full and members[full]
 		if info and info.provides[code] and IsUsable(unit) and (inMySubgroup or not subgroupOnly) then
 			names[#names + 1] = Party.ShortName(full)
@@ -398,7 +498,7 @@ function Party:CanAsk(castBy, subgroupOnly)
 		if found or (subgroupOnly and not inMySubgroup) then
 			return
 		end
-		local full = FullName(unit)
+		local full = UnitKey(unit)
 		if full and members[full] then
 			return
 		end
@@ -507,12 +607,15 @@ function Party:SetEnabled(on)
 		pendingSend, pendingForce, pendingRequest = false, false, false
 		wipe(members)
 		wipe(roster)
+		wipe(spellings)
+		wipe(strangers)
 		lastSent = nil
 		wasInGroup = false
 	end
 end
 
--- /alphautils party: who in the group has the addon, and what they shared (for finding problems).
+-- /alphautils party, for finding problems: whether messages go out, each group member and what
+-- they shared, and any message from a name that matched nobody in the group.
 function Party:PrintCheck()
 	local function Codes(set)
 		local text = CodeList(set)
@@ -524,14 +627,30 @@ function Party:PrintCheck()
 	end
 	print(string.format("AlphaUtils: Party buffs on. In a group: %s. Chat locked: %s. You can cast: %s. You need: %s.",
 		GroupChannel() and "yes" or "no", ChatLocked() and "yes" or "no", Codes(myProvides), Codes(myMissing)))
-	local lines = {}
-	for full, info in pairs(members) do
-		lines[#lines + 1] = string.format("  %s - can cast: %s; needs: %s", Party.ShortName(full),
-			Codes(info.provides), Codes(info.missing))
-	end
+	local listening = C_ChatInfo and C_ChatInfo.IsAddonMessagePrefixRegistered and C_ChatInfo.IsAddonMessagePrefixRegistered(PREFIX)
+	local sent = sentCount == 0 and "none yet"
+		or string.format("%d, the last %d seconds ago", sentCount, math.floor(GetTime() - lastSentAt + 0.5))
+	print(string.format("  Listening for messages: %s. Messages you sent: %s.%s",
+		(not IsSecret(listening) and listening == false) and "no" or "yes", sent,
+		lastProblem and (" Last problem: " .. lastProblem .. ".") or ""))
+	local lines, hidden = {}, 0
+	EachMember(function(unit)
+		local key = UnitKey(unit)
+		local info = key and members[key]
+		if not key then
+			hidden = hidden + 1
+		elseif info then
+			lines[#lines + 1] = string.format("  %s - uses AlphaUtils V2. Can cast: %s; needs: %s", key, Codes(info.provides), Codes(info.missing))
+		else
+			lines[#lines + 1] = string.format("  %s - no message from them yet", key)
+		end
+	end)
 	table.sort(lines)
-	if #lines == 0 then
-		print("  Nobody else in your group has shared anything yet.")
+	if hidden > 0 then
+		lines[#lines + 1] = string.format("  Group members whose names the game is hiding right now: %d", hidden)
+	end
+	for _, name in ipairs(strangers) do
+		lines[#lines + 1] = string.format("  Heard from \"%s\", but that name matches nobody in your group.", name)
 	end
 	for _, line in ipairs(lines) do
 		print(line)

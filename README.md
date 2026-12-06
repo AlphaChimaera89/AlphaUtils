@@ -47,7 +47,7 @@ V2 starts with fresh settings. To keep your own alert sounds, copy the files fro
 | `/alphautils gather` | Turns Gathering Assist on or off, like left-clicking the minimap button |
 | `/alphautils gather check` | Says in chat what Gathering Assist has seen since the radar opened. For finding problems |
 | `/alphautils buffs` | Opens the Tracked Buffs list |
-| `/alphautils party` | Says in chat which group members use this addon and which buffs they shared |
+| `/alphautils party` | Says in chat whether party messages are going out, each group member and what they shared, and any message from a name it couldn't match to your group |
 | `/alphautils sounds` | Opens the Custom Sounds page |
 | `/alphautils move` | Lets you drag the buff reminder. Type it again to lock it |
 
@@ -275,10 +275,23 @@ a food was missed. It closes after you eat, and when combat starts.
 never show in chat, which buffs they can cast and which tracked buffs they are missing.
 
 - A **Party buffs** list opens to the right of your own list, with one line per person and buff
-  they need from you, for example "Arcane Intellect - Sam". Click a line to cast it on them.
+  they need from you, by first name, for example "Arcane Intellect - Sam". Click a line to cast
+  it on them.
+- Your own list only gets a Party buffs section when someone else with the addon is missing a
+  tracked buff that *you* can cast.
 - Messages are only sent when something changes or someone joins, at most once every 2 seconds,
   and never while the game blocks addon messages (during some boss fights). They are sent after.
 - Turn it off with **Share buffs with your group** on the Buff Reminder page.
+
+**If party buffs don't work**, have each player type `/alphautils party`. It says:
+
+- whether the addon is listening for party messages, how many it has sent, and the last problem
+  if one went wrong;
+- each group member, and either what they shared or "no message from them yet";
+- any message from a name that matched nobody in your group.
+
+WoW: Forever writes names as "First Surname", with no realm. Version 2.4.0 expected
+"Name-Realm", so it never matched messages to group members. 2.4.2 fixes this.
 
 **Your own alert sounds:** put `.ogg` or `.mp3` files in `AlphaUtilsV2\Sounds`, type `/reload`,
 then add the file name on the Custom Sounds page. They play at your Master volume.
@@ -338,9 +351,12 @@ Buff reminder:
   one eats it and closes the window.
 - [ ] In a group with someone without the addon who can give a buff you are missing: clicking it
   says "Can I get ... buff please?" in group chat, once a minute at most.
-- [ ] Two players with the addon: the Party buffs list shows on the right with "Buff - Name".
-  Clicking casts on them. Clicking your own missing buff flashes their line with a sound.
-- [ ] `/alphautils party` lists the other player and what they shared.
+- [ ] Two players with the addon (both on 2.4.2): the Party buffs list shows on the right with
+  "Buff - First name". Clicking casts on them. Clicking your own missing buff flashes their line
+  with a sound, and nothing goes to chat.
+- [ ] `/alphautils party` on both sides: "Listening for messages: yes", some messages sent, the
+  other player "uses AlphaUtils V2" with what they can cast, and no "Heard from ..." line.
+- [ ] A Paladin's `/alphautils party` says "You can cast:" with `bm` for Blessing of Might.
 - [ ] In combat, clicking the list does nothing and the world behind it still takes clicks.
 
 Arrow:
