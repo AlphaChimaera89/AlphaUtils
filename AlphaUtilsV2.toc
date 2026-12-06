@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: AlphaUtils V2
 ## Notes: A movable, resizable map window for the minimap, a gathering radar with the shortest route, points of interest, a direction arrow and a buff reminder.
-## Version: 2.4.0
+## Version: 2.4.1
 ## SavedVariablesPerCharacter: AlphaUtilsV2DB
 ## SavedVariables: AlphaUtilsV2SharedDB
 

@@ -140,9 +140,17 @@ turn.
 
 | To do this | Do this |
 |---|---|
-| Add a node to the route | Point at its dot. The game's own tooltip shows its name, and the dot joins the route |
+| Add a node to the route | Point at its dot inside the gold ring. The game's own tooltip shows its name, and the dot joins the route |
 | Take a node off the route (for example, one you can't gather) | Hold Alt and click its dot. The tooltip says "Alt-click: take it off the route" |
 | Put it back | Alt-click the same spot again. Just pointing at it doesn't put it back |
+
+**While Alt is held, nothing new joins the route.** So you can hold Alt first, move the mouse
+across other dots to the one you want, and Alt-click it, without picking up the dots on the way.
+Let go of Alt and pointing adds dots again. A node you took off stays off, even if the mouse is
+still on it when you let go.
+
+Dots outside the gold ring can't be added. They would be dropped again straight away, as nodes
+leave the route when they leave the ring.
 
 A node also leaves the route by itself when:
 
@@ -308,6 +316,9 @@ Gathering Assist:
 - [ ] Clicks and the camera work through the radar. The mouse wheel zooms the camera.
 - [ ] Alt-click on a dot on the route takes it off (the tooltip says so first). Alt-click again
   puts it back. Without Alt, clicks still go through.
+- [ ] Holding Alt and moving across dots adds none of them. Letting go of Alt over a dot adds it,
+  unless it was taken off with Alt-click.
+- [ ] Dots outside the gold ring (at a radar size over 100%) are never added.
 - [ ] Gathering a node takes it off the line. Pointing at a spot whose node is gone does too.
 - [ ] Quest markers, the quest arrow and town icons disappear from the minimap while the radar is
   open, and come back exactly as they were when it closes. Find Herbs or Find Minerals stays on.

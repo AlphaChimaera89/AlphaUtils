@@ -15,9 +15,10 @@
 --     starting at you and ending at the last node.
 --
 -- THE ROUTE
--- WoW: Forever doesn't tell addons where nodes are, so you show the radar: point at a dot and
--- the game shows its own tooltip with the node's name, and the dot joins the route
--- (GatheringNodes.lua). The walk is worked out again whenever a node joins or leaves, and when
+-- WoW: Forever doesn't tell addons where nodes are, so you show the radar: point at a dot inside
+-- the inner ring and the game shows its own tooltip with the node's name, and the dot joins the
+-- route (GatheringNodes.lua). While Alt is held (to aim an Alt-click), no new dot joins; letting
+-- go of Alt carries on. The walk is worked out again whenever a node joins or leaves, and when
 -- a clearly shorter walk turns up as you move. A node leaves the route when:
 --   * you gather it (your Herb Gathering or Mining finishes right next to it),
 --   * you point at its spot and nothing is there any more,
@@ -93,6 +94,7 @@ local GROUP_GAP = 13             -- ... and this close to a group member, their 
 local GROUP_INTERVAL = 0.2       -- seconds between reads of where your group is
 local GATHER_REACH = 10          -- yards: a gather this close to a node took that node
 local FORGET_MARGIN = 1.05       -- nodes beyond the inner ring by more than this are dropped
+local KEEP_YARDS = DETECTION_YARDS * FORGET_MARGIN -- ... so dots farther away can't be added
 -- Herb Gathering and Mining, the spells cast when you gather (other ranks share the name).
 local GATHER_SPELLS = { 2366, 2575 }
 
@@ -659,7 +661,13 @@ local function CheckEmpty(x, y, now)
 end
 
 local function Learn(x, y, kind, name, info)
-	if Nodes:Learn(x, y, SAME_NODE_PIXELS / PIXELS_PER_YARD, kind, name, info) == "added" then
+	local reach = SAME_NODE_PIXELS / PIXELS_PER_YARD
+	if IsAltKeyDown() and not Nodes:Find(x, y, reach) then
+		-- Alt is held to aim an Alt-click: dots the mouse passes over don't join the route until
+		-- Alt is let go. Nodes already on it are still followed.
+		return
+	end
+	if Nodes:Learn(x, y, reach, kind, name, info) == "added" then
 		stats.added = stats.added + 1
 	end
 end
@@ -673,7 +681,9 @@ local function ReadHover(now, steady)
 		return
 	end
 	local right, up = MouseOnRadar()
-	local reach = ns.LiveIcons:GetReach() * PIXELS_PER_YARD
+	-- Only dots inside the inner ring: one beyond it would be dropped again at once, and so would
+	-- the spot of one taken off there with Alt-click, which would then come straight back.
+	local reach = math.min(ns.LiveIcons:GetReach(), KEEP_YARDS) * PIXELS_PER_YARD
 	if not right or right * right + up * up > reach * reach then
 		ForgetEmpty()
 		hover.last = nil
@@ -762,7 +772,7 @@ local function OnUpdate(_, elapsed)
 		RefreshMode()
 		ns.LiveIcons:SweepChildren()
 		if view.x then
-			Nodes:DropBeyond(view.x, view.y, DETECTION_YARDS * FORGET_MARGIN, GetTime())
+			Nodes:DropBeyond(view.x, view.y, KEEP_YARDS, GetTime())
 		end
 	end
 	if not ns.Minimap.CanModify() then

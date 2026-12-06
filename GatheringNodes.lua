@@ -103,8 +103,15 @@ function Nodes:Remove(node)
 end
 
 -- Alt-click at (x, y): take the nearest node within `reach` off the route and keep it off, or,
--- on a spot taken off before, put it back. Returns "removed", "restored" or nil.
+-- where no node on the route is that close but a spot taken off before is, put it back. (A node
+-- on the route comes first, as the radar's tooltip promises.) Returns "removed", "restored" or nil.
 function Nodes:Toggle(x, y, reach)
+	local node = Nearest(list, x, y, reach)
+	if node then
+		self:Remove(node)
+		skipped[#skipped + 1] = { x = node.x, y = node.y, kind = node.kind, name = node.name, info = node.info }
+		return "removed"
+	end
 	local _, index = Nearest(skipped, x, y, reach)
 	if index then
 		local spot = table.remove(skipped, index)
@@ -115,12 +122,6 @@ function Nodes:Toggle(x, y, reach)
 		end
 		changed = true
 		return "restored"
-	end
-	local node = Nearest(list, x, y, reach)
-	if node then
-		self:Remove(node)
-		skipped[#skipped + 1] = { x = node.x, y = node.y, kind = node.kind, name = node.name, info = node.info }
-		return "removed"
 	end
 	return nil
 end
